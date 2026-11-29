@@ -572,6 +572,101 @@ class LyricsTests(unittest.TestCase):
             cache_key("Lagu", "Artis"), cache_key("Lagu Lain", "Artis")
         )
 
+    def test_judul_latin_cadangan(self):
+        from powertools.lyrics import latin_fallback
+
+        self.assertEqual(
+            latin_fallback("긴 소원 (Birthday Wish)"), "Birthday Wish"
+        )
+        self.assertEqual(latin_fallback("Ditto (디토)"), "Ditto")
+        # Judul yang seluruhnya CJK atau seluruhnya Latin tidak berubah.
+        self.assertEqual(latin_fallback("봄날"), "")
+        self.assertEqual(latin_fallback("Super Shy"), "")
+
+    def test_muat_ulang_mengabaikan_cache_negatif(self):
+        from unittest import mock
+
+        from powertools import lyrics
+
+        record = {
+            "id": 7,
+            "trackName": "Lagu",
+            "artistName": "Artis",
+            "duration": 200,
+            "syncedLyrics": "[00:01.00]halo",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(lyrics, "_request_json", return_value=[]):
+                self.assertIsNone(
+                    lyrics.fetch_lyrics("Lagu", "Artis", "", 200, Path(tmp))
+                )
+            # Cache negatif masih segar: pencarian biasa tidak menembak API.
+            with mock.patch.object(lyrics, "_request_json") as call:
+                self.assertIsNone(
+                    lyrics.fetch_lyrics("Lagu", "Artis", "", 200, Path(tmp))
+                )
+                call.assert_not_called()
+            # Muat ulang memaksa pencarian dan menimpa cache negatif.
+            with mock.patch.object(
+                lyrics, "_request_json", return_value=[record]
+            ):
+                result = lyrics.fetch_lyrics(
+                    "Lagu", "Artis", "", 200, Path(tmp), force=True
+                )
+        self.assertIsNotNone(result)
+        self.assertEqual(result.synced[0].text, "halo")
+
+    def test_gagal_jaringan_dilempar_bukan_none(self):
+        from unittest import mock
+
+        from powertools import lyrics
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(
+                lyrics, "_request_json", side_effect=lyrics._NetworkError()
+            ):
+                with self.assertRaises(lyrics.LyricsNetworkError) as caught:
+                    lyrics.fetch_lyrics("Lagu", "Artis", "", 0, Path(tmp))
+            self.assertIn("jaringan", str(caught.exception))
+            # Kegagalan jaringan tidak boleh disimpan sebagai hasil negatif.
+            self.assertEqual(list(Path(tmp).glob("*.json")), [])
+
+    def test_cadangan_judul_latin_dicari(self):
+        from unittest import mock
+
+        from powertools import lyrics
+
+        record = {
+            "id": 9,
+            "trackName": "Birthday Wish",
+            "artistName": "NMIXX",
+            "duration": 200,
+            "syncedLyrics": "[00:01.00]halo",
+        }
+        calls = []
+
+        def fake(path, params):
+            calls.append((path, dict(params)))
+            if path == "/api/get":
+                raise lyrics._NotFound()
+            if params.get("track_name") == "Birthday Wish":
+                return [record]
+            return []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(lyrics, "_request_json", side_effect=fake):
+                result = lyrics.fetch_lyrics(
+                    "긴 소원 (Birthday Wish)", "NMIXX", "", 200, Path(tmp)
+                )
+        self.assertIsNotNone(result)
+        self.assertEqual(result.synced[0].text, "halo")
+        searched = [
+            params.get("track_name")
+            for path, params in calls
+            if path == "/api/search"
+        ]
+        self.assertIn("Birthday Wish", searched)
+
     def test_pilih_rekaman_sinkron(self):
         from powertools.lyrics import _pick_record
 

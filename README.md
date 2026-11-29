@@ -381,8 +381,17 @@ gratis, tanpa API key, dan menyediakan lirik sinkron (LRC) untuk ribuan lagu.
 - **Romaji** untuk lagu Korea/Jepang: tombol `Romaji` di header (hanya muncul
   kalau versi Latin benar-benar tersedia) mengganti lirik ke huruf Latin tanpa
   mengubah sinkronisasi. Lihat [Romaji](#romaji-lagu-koreajepang).
+- **Tombol muat ulang** di header memaksa pencarian ulang untuk lagu yang
+  sedang diputar, melewati cache. Ini berguna kalau lirik tidak muncul karena
+  permintaan pertama timeout (mis. jaringan VPN), bukan karena lagunya tidak
+  ada. Kalau jaringan gagal, jendela membedakan pesannya dari "lirik tidak
+  ditemukan".
 - Lirik di-cache di `~/.cache/powertools/lyrics` (30 hari), termasuk hasil
   "tidak ditemukan" selama 6 jam supaya tidak menembak API berulang kali.
+  Tombol muat ulang menghapus entri lagu itu lebih dulu.
+- Lagu dengan judul campuran aksara (mis. `긴 소원 (Birthday Wish)`) dicari
+  ulang memakai bagian huruf Latinnya kalau judul aslinya tidak ketemu, karena
+  banyak lagu Korea/Jepang terdaftar di LRCLIB dengan judul Latin saja.
 - `lyrics.auto_show` membuat jendela muncul sendiri setiap kali lagu mulai
   diputar (default mati).
 - `lyrics.romanize` (default mati) menentukan tampilan awal romaji; tombol di
@@ -543,6 +552,7 @@ Cek status keempat lapisan kapan saja:
 | Color picker | `Super+Shift+C` |
 | Lirik mengambang | `Super+Shift+L` |
 | Pin/unpin jendela lirik | Klik ikon pin di kanan atas jendela lirik |
+| Cari ulang lirik | Klik ikon muat ulang di kanan atas jendela lirik |
 | Lompat ke bagian lirik | Klik dua kali pada baris lirik |
 | Buka lirik dari panel | Klik ikon PowerTools di panel → **Buka Lirik** |
 | Dynamic island media | Arahkan pointer ke tengah tepi atas layar 1 detik (saat ada media berputar) |

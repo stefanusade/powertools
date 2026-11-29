@@ -383,5 +383,60 @@ class VideoTrackTests(unittest.TestCase):
         self.assertIn("tidak tersedia untuk video", teks)
 
 
+@unittest.skipUnless(GTK_READY, "GTK 4 tidak tersedia")
+class RefreshTests(unittest.TestCase):
+    """Tombol muat ulang memaksa pencarian lirik, bukan memakai cache."""
+
+    class Track:
+        def __init__(self):
+            self.key = "spotify:lagu"
+            self.title = "Lagu"
+            self.artist = "Artis"
+            self.album = ""
+            self.length_us = 0
+            self.playing = True
+            self.owner = "org.mpris.MediaPlayer2.spotify"
+            self.source = "spotify"
+
+    def test_klik_memaksa_pencarian_ulang(self):
+        window = _make_window(self)
+        window.set_track(self.Track())
+        panggilan: list[bool] = []
+        window._start_fetch = lambda force=False: panggilan.append(force)
+        # Hasil negatif di memori tidak boleh dipakai lagi.
+        window._fetch_cache["spotify:lagu"] = None
+
+        window._refresh_button.emit("clicked")
+
+        self.assertEqual(panggilan, [True])
+        self.assertNotIn("spotify:lagu", window._fetch_cache)
+        self.assertIn("Mencari ulang", window._status.get_label())
+        self.assertTrue(window._spinner.get_visible())
+
+    def test_tanpa_lagu_tombol_mati(self):
+        window = _make_window(self)
+        self.assertFalse(window._refresh_button.get_sensitive())
+        panggilan: list[bool] = []
+        window._start_fetch = lambda force=False: panggilan.append(force)
+
+        window._refresh_button.emit("clicked")
+
+        self.assertEqual(panggilan, [])
+
+    def test_gagal_jaringan_tampil_beda_dari_tidak_ada(self):
+        window = _make_window(self)
+        window.set_track(self.Track())
+
+        window._apply_lyrics(
+            window._fetch_token,
+            window._track_key,
+            None,
+            "LRCLIB tidak bisa dihubungi; periksa jaringan",
+        )
+
+        self.assertIn("gagal dimuat", window._labels[0].get_label())
+        self.assertIn("tidak bisa dihubungi", window._status.get_label())
+
+
 if __name__ == "__main__":
     unittest.main()

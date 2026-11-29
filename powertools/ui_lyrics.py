@@ -322,6 +322,19 @@ class LyricsWindow(Gtk.ApplicationWindow):
         self._romaji_button.set_visible(False)
         header.append(self._romaji_button)
 
+        self._refresh_button = Gtk.Button()
+        self._refresh_button.add_css_class("pt-lyrics-btn")
+        self._refresh_button.set_child(
+            Gtk.Image.new_from_icon_name("view-refresh-symbolic")
+        )
+        self._refresh_button.set_tooltip_text(
+            "Cari ulang lirik lagu ini (lewati cache)"
+        )
+        self._refresh_button.connect("clicked", self._on_refresh_clicked)
+        # Tanpa lagu tidak ada yang bisa dicari ulang.
+        self._refresh_button.set_sensitive(False)
+        header.append(self._refresh_button)
+
         close = Gtk.Button()
         close.add_css_class("pt-lyrics-btn")
         close.set_child(Gtk.Image.new_from_icon_name("window-close-symbolic"))
@@ -397,12 +410,14 @@ class LyricsWindow(Gtk.ApplicationWindow):
             self._spinner.stop()
             self._spinner.set_visible(False)
             self._romaji_button.set_visible(False)
+            self._refresh_button.set_sensitive(False)
             self._update_time()
             return
 
         key = getattr(track, "key", "")
         self._track = track
         self._video_playing = False
+        self._refresh_button.set_sensitive(bool(key))
         self._title.set_label(getattr(track, "title", "") or "Tanpa judul")
         self._artist.set_label(
             getattr(track, "artist", "")
@@ -646,7 +661,29 @@ class LyricsWindow(Gtk.ApplicationWindow):
         return GLib.SOURCE_REMOVE
 
     # ------------------------------------------------------------------ fetch
-    def _start_fetch(self) -> None:
+    def _on_refresh_clicked(self, _button) -> None:
+        self._refresh_lyrics()
+
+    def _refresh_lyrics(self) -> None:
+        """Cari ulang lirik lagu sekarang, melewati cache (termasuk negatif).
+
+        Prev/next tidak menolong saat lirik "tidak ditemukan": hasil negatif
+        di-cache 6 jam, jadi pencarian hanya diulang kalau diminta eksplisit.
+        """
+        if self._destroyed or self._track is None:
+            return
+        key = getattr(self._track, "key", "")
+        self._fetch_cache.pop(key, None)
+        # Token baru membatalkan pencarian lama yang mungkin masih berjalan;
+        # lirik yang sudah tampil dibiarkan sampai hasil baru datang.
+        self._fetch_token += 1
+        self._fetching_key = ""
+        self._set_status("Mencari ulang lirik…")
+        self._spinner.set_visible(True)
+        self._spinner.start()
+        self._start_fetch(force=True)
+
+    def _start_fetch(self, force: bool = False) -> None:
         track = self._track
         if track is None:
             return
@@ -655,13 +692,16 @@ class LyricsWindow(Gtk.ApplicationWindow):
             return
         token = self._fetch_token
 
-        if key in self._fetch_cache:
+        if not force and key in self._fetch_cache:
             self._apply_lyrics(token, key, self._fetch_cache[key])
             return
-        if self._fetching_key == key:
+        if not force and self._fetching_key == key:
             return
 
         self._fetching_key = key
+        # Cegah klik berulang selama permintaan berjalan (LRCLIB membatasi
+        # jumlah permintaan); tombol hidup lagi saat hasilnya tiba.
+        self._refresh_button.set_sensitive(False)
         title = getattr(track, "title", "")
         artist = getattr(track, "artist", "")
         album = getattr(track, "album", "")
@@ -670,18 +710,24 @@ class LyricsWindow(Gtk.ApplicationWindow):
 
         def worker() -> None:
             result = None
+            error = ""
             try:
-                result = lyrics.fetch_lyrics(title, artist, album, duration)
+                result = lyrics.fetch_lyrics(
+                    title, artist, album, duration, force=force
+                )
+            except lyrics.LyricsNetworkError as exc:
+                error = str(exc) or "Gagal menghubungi LRCLIB"
             except Exception:
-                result = None
-            GLib.idle_add(self._apply_lyrics, token, key, result)
+                error = "Pencarian lirik gagal"
+            GLib.idle_add(self._apply_lyrics, token, key, result, error)
 
         threading.Thread(
             target=worker, name="powertools-lyrics", daemon=True
         ).start()
 
     def _apply_lyrics(
-        self, token: int, key: str, result: lyrics.Lyrics | None
+        self, token: int, key: str, result: lyrics.Lyrics | None,
+        error: str = "",
     ) -> bool:
         if self._destroyed or token != self._fetch_token:
             return GLib.SOURCE_REMOVE
@@ -694,6 +740,7 @@ class LyricsWindow(Gtk.ApplicationWindow):
             self._fetch_cache[key] = result
         self._spinner.stop()
         self._spinner.set_visible(False)
+        self._refresh_button.set_sensitive(bool(getattr(self._track, "key", "")))
 
         if result is None or not result.has_any:
             self._lyrics = None
@@ -703,8 +750,16 @@ class LyricsWindow(Gtk.ApplicationWindow):
             self._plain_rows = []
             self._current = -1
             self._clear_lines()
-            self._add_placeholder("Lirik tidak ditemukan untuk lagu ini.")
-            self._set_status("")
+            if error:
+                # Gagal jaringan berbeda dari "lagunya tidak ada di LRCLIB".
+                self._add_placeholder(
+                    "Lirik gagal dimuat. Periksa jaringan, lalu tekan "
+                    "tombol muat ulang."
+                )
+                self._set_status(error)
+            else:
+                self._add_placeholder("Lirik tidak ditemukan untuk lagu ini.")
+                self._set_status("")
             self._romaji_button.set_visible(False)
             return GLib.SOURCE_REMOVE
 

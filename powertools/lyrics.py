@@ -56,6 +56,7 @@ _TITLE_TAIL_RE = re.compile(
 
 # Deteksi skrip untuk memutuskan apakah lirik perlu versi Latin.
 _HANGUL_RE = re.compile(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]")
+_LATIN_RE = re.compile(r"[A-Za-z]")
 _CJK_RE = re.compile(
     r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
     r"\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]"
@@ -74,6 +75,25 @@ class _NotFound(Exception):
 
 class _NetworkError(Exception):
     """Kegagalan jaringan; jangan disimpan sebagai hasil negatif."""
+
+
+class LyricsNetworkError(Exception):
+    """LRCLIB tidak bisa dihubungi (timeout/jaringan), bukan lirik hilang.
+
+    Dipakai supaya jendela lirik bisa membedakan "lagunya memang tidak ada di
+    database" dari "permintaannya gagal", terutama saat jaringan memblokir
+    permintaan (mis. VPN dengan UDP yang dibatasi).
+    """
+
+
+def _network_error() -> LyricsNetworkError:
+    if time.time() < _blocked_until:
+        return LyricsNetworkError(
+            "LRCLIB membatasi permintaan; coba lagi beberapa saat"
+        )
+    return LyricsNetworkError(
+        "LRCLIB tidak bisa dihubungi; periksa jaringan"
+    )
 
 
 @dataclass(slots=True)
@@ -123,6 +143,26 @@ def clean_title(value: str) -> str:
     text = _TITLE_NOISE_RE.sub("", text)
     text = _TITLE_TAIL_RE.sub("", text)
     return normalize_text(text) or normalize_text(value)
+
+
+def latin_fallback(title: str) -> str:
+    """Judul Latin dari judul campuran, mis. ``긴 소원 (Birthday Wish)``.
+
+    Lagu Korea/Jepang sering terdaftar di LRCLIB dengan judul Latin saja,
+    sedangkan pemutar mengirim judul aslinya. Kalau judul memuat huruf Latin
+    di samping aksara CJK, sisa huruf Latin itu dipakai sebagai kueri cadangan.
+    Judul yang seluruhnya Latin (atau seluruhnya CJK) tidak menghasilkan apa
+    pun, jadi tidak ada permintaan tambahan yang sia-sia.
+    """
+    text = clean_title(title)
+    if not text or not _LATIN_RE.search(text):
+        return ""
+    stripped = _CJK_RE.sub(" ", text)
+    stripped = re.sub(r"[\(\)\[\]{}]", " ", stripped)
+    stripped = normalize_text(stripped)
+    if stripped == text or len(stripped) < 2:
+        return ""
+    return stripped
 
 
 def cache_key(title: str, artist: str, album: str = "", duration: float = 0) -> str:
@@ -714,14 +754,34 @@ def _write_cache(path: Path, payload: dict) -> None:
         pass
 
 
+def _search_records(title: str, artist: str) -> object:
+    """Pencarian LRCLIB; gagal jaringan dilempar sebagai LyricsNetworkError."""
+    params: dict[str, object] = {"track_name": clean_title(title)}
+    if artist:
+        params["artist_name"] = artist
+    try:
+        return _request_json("/api/search", params)
+    except _NotFound:
+        return []
+    except _NetworkError as exc:
+        raise _network_error() from exc
+
+
 def fetch_lyrics(
     title: str,
     artist: str,
     album: str = "",
     duration: float = 0,
     cache_dir: Path | None = None,
+    force: bool = False,
 ) -> Lyrics | None:
-    """Ambil lirik dari LRCLIB (blocking; panggil dari thread pekerja)."""
+    """Ambil lirik dari LRCLIB (blocking; panggil dari thread pekerja).
+
+    ``force=True`` melewati cache di disk — termasuk hasil negatif — supaya
+    tombol muat ulang benar-benar mencari lagi. Kalau LRCLIB tidak bisa
+    dihubungi, ``LyricsNetworkError`` dilempar (bukan ``None``) agar pemanggil
+    bisa membedakan "lirik tidak ada" dari "jaringan gagal".
+    """
     title = normalize_text(title)
     artist = normalize_text(artist)
     album = normalize_text(album)
@@ -731,19 +791,28 @@ def fetch_lyrics(
     cache_dir = Path(cache_dir) if cache_dir else config.LYRICS_CACHE_DIR
     key = cache_key(title, artist, album, duration)
     path = cache_dir / f"{key}.json"
-    cached = _read_cache(path)
-    if cached is not None:
+    if force:
+        # Entri lama dibuang, bukan sekadar dilewati: kalau pencarian ulang
+        # gagal karena jaringan, percobaan berikutnya tidak boleh langsung
+        # memakai hasil negatif lama yang masih "segar".
         try:
-            age = time.time() - float(cached.get("saved") or 0)
-        except (TypeError, ValueError):
-            age = CACHE_TTL + 1
-        if cached.get("negative"):
-            if age < NEGATIVE_TTL:
-                return None
-        elif age < CACHE_TTL:
-            restored = _lyrics_from_cache(cached.get("lyrics"))
-            if restored is not None and not _romaji_missing(cached, restored):
-                return restored
+            path.unlink()
+        except OSError:
+            pass
+    else:
+        cached = _read_cache(path)
+        if cached is not None:
+            try:
+                age = time.time() - float(cached.get("saved") or 0)
+            except (TypeError, ValueError):
+                age = CACHE_TTL + 1
+            if cached.get("negative"):
+                if age < NEGATIVE_TTL:
+                    return None
+            elif age < CACHE_TTL:
+                restored = _lyrics_from_cache(cached.get("lyrics"))
+                if restored is not None and not _romaji_missing(cached, restored):
+                    return restored
 
     params: dict[str, object] = {
         "track_name": title,
@@ -760,22 +829,22 @@ def fetch_lyrics(
         record = _request_json("/api/get", params)
     except _NotFound:
         record = None
-    except _NetworkError:
-        return None
+    except _NetworkError as exc:
+        raise _network_error() from exc
 
     if not _has_lyrics(record):
         record = None
-        query = clean_title(title)
-        search_params: dict[str, object] = {"track_name": query}
-        if artist:
-            search_params["artist_name"] = artist
-        try:
-            results = _request_json("/api/search", search_params)
-        except _NotFound:
-            results = []
-        except _NetworkError:
-            return None
+        results = _search_records(title, artist)
         record = _pick_record(results, title, artist, duration)
+
+        # Judul campuran Hangul/Latin (mis. "긴 소원 (Birthday Wish)") sering
+        # terdaftar di LRCLIB dengan judul Latin saja.
+        fallback = latin_fallback(title)
+        if not _has_lyrics(record) and fallback:
+            more = _search_records(fallback, artist)
+            if isinstance(more, list):
+                results = (results if isinstance(results, list) else []) + more
+            record = _pick_record(more, fallback, artist, duration)
 
     if not _has_lyrics(record):
         _write_cache(
