@@ -31,6 +31,9 @@ USER_AGENT = (
 )
 CACHE_TTL = 30 * 86400
 NEGATIVE_TTL = 6 * 3600
+# Batas kueri cadangan per lagu. Tiap kueri berarti satu permintaan ke LRCLIB,
+# jadi daftarnya harus tetap pendek meski lagunya memang tidak ada.
+MAX_QUERIES = 4
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 # LRCLIB meminta klien menghormati Retry-After saat kena 429. Selama masa
@@ -163,6 +166,116 @@ def latin_fallback(title: str) -> str:
     if stripped == text or len(stripped) < 2:
         return ""
     return stripped
+
+
+# Pemisah " - " pada judul. YouTube Music kadang mengirim "Artis - Lagu"
+# sebagai judul, padahal MPRIS sudah punya artis terpisah.
+_DASH_RE = re.compile(r"\s+[-\u2013\u2014]\s+")
+# Pemisah daftar artis: "A2O LITE & A2O", "A2O, A2O LITE", "A2O feat. X".
+_ARTIST_SPLIT_RE = re.compile(
+    r"\s*(?:&|,|;|\+|\bfeat\.?|\bft\.?|\bwith\b|\sx\s)\s*", re.IGNORECASE
+)
+_FOLD_RE = re.compile(r"[^0-9a-z]+")
+# Kanal otomatis YouTube memakai nama "Artis - Topic".
+_TOPIC_RE = re.compile(r"\s*-\s*topic\s*$", re.IGNORECASE)
+
+
+def _fold(value: str) -> str:
+    """Bentuk kasar untuk nama: huruf kecil, tanpa spasi/tanda."""
+    return _FOLD_RE.sub("", str(value or "").casefold())
+
+
+def artist_parts(artist: str) -> list[str]:
+    """Pecah daftar artis gabungan, mis. ``A2O LITE & A2O`` -> keduanya."""
+    parts: list[str] = []
+    for part in _ARTIST_SPLIT_RE.split(normalize_text(artist)):
+        part = normalize_text(part)
+        if len(part) >= 2 and part not in parts:
+            parts.append(part)
+    return parts if len(parts) > 1 else []
+
+
+def title_artist_split(title: str, artist: str) -> tuple[str, str] | None:
+    """Pisahkan judul yang masih membawa nama artis di dalamnya.
+
+    YouTube Music mengirim judul ``A2O LITE - NEON`` untuk artis ``A2O``,
+    sehingga LRCLIB tidak menemukan apa pun. Kalau salah satu sisi tanda
+    hubung cocok dengan nama artis, sisi itu dibuang dan dikembalikan sebagai
+    artis tambahan: ``("NEON", "A2O LITE")``.
+
+    Pencocokan sengaja longgar (awalan/akhiran) tetapi panjangnya dibatasi,
+    supaya judul biasa seperti ``Love Story - Part 2`` tidak ikut terpotong.
+    """
+    text = clean_title(title)
+    parts = [normalize_text(part) for part in _DASH_RE.split(text)]
+    parts = [part for part in parts if part]
+    if len(parts) != 2:
+        return None
+    folded_artist = _fold(artist)
+    if not folded_artist:
+        return None
+    limit = max(2 * len(folded_artist), 8)
+
+    for candidate, rest in ((parts[0], parts[1]), (parts[1], parts[0])):
+        folded = _fold(candidate)
+        if len(folded) < 2 or len(folded) > limit:
+            continue
+        if (
+            folded == folded_artist
+            or folded.startswith(folded_artist)
+            or folded.endswith(folded_artist)
+        ):
+            return rest, candidate
+    return None
+
+
+def search_queries(title: str, artist: str) -> list[tuple[str, str]]:
+    """Kueri LRCLIB berurutan, dari yang paling ketat ke paling longgar.
+
+    Urutannya menentukan biaya: kueri pertama selalu judul+artis apa adanya,
+    lalu judul tanpa awalan artis, judul Latin, dan artis yang dipecah dari
+    daftar gabungan. Setiap kueri hanya dipakai kalau kueri sebelumnya gagal.
+    """
+    queries: list[tuple[str, str]] = []
+
+    def add(track: str, who: str) -> None:
+        track = normalize_text(track)
+        who = normalize_text(who)
+        if not track:
+            return
+        item = (track, who)
+        if item not in queries and len(queries) < MAX_QUERIES:
+            queries.append(item)
+
+    base = clean_title(title) or normalize_text(title)
+    # Kanal "Artis - Topic" bukan nama artis yang dipakai LRCLIB.
+    artist = _TOPIC_RE.sub("", artist) or artist
+    add(base, artist)
+
+    split = title_artist_split(base, artist)
+    if split is not None:
+        track, extra = split
+        add(track, artist)
+        add(track, extra)
+
+    add(latin_fallback(base), artist)
+
+    parts = artist_parts(artist)
+    for part in parts:
+        add(base, part)
+        if split is not None:
+            add(split[0], part)
+
+    # LRCLIB mencocokkan nama artis apa adanya, jadi "A2O LITE" dan
+    # "A2OLITE" dianggap dua artis berbeda. Versi tanpa spasi dicoba terakhir,
+    # dan hanya untuk artis tunggal (bukan daftar gabungan).
+    compact = re.sub(r"\s+", "", artist)
+    if not parts and compact and compact != artist:
+        add(base, compact)
+        if split is not None:
+            add(split[0], compact)
+
+    return queries
 
 
 def cache_key(title: str, artist: str, album: str = "", duration: float = 0) -> str:
@@ -767,6 +880,69 @@ def _search_records(title: str, artist: str) -> object:
         raise _network_error() from exc
 
 
+def _get_record(
+    track: str, artist: str, album: str, duration: float
+) -> object:
+    """Cari satu rekaman yang persis cocok (``/api/get``)."""
+    params: dict[str, object] = {"track_name": track}
+    if artist:
+        params["artist_name"] = artist
+    if album:
+        params["album_name"] = album
+    if 1 <= duration <= 3600:
+        params["duration"] = int(round(duration))
+    try:
+        return _request_json("/api/get", params)
+    except _NotFound:
+        return None
+    except _NetworkError as exc:
+        raise _network_error() from exc
+
+
+def _lookup(
+    title: str, artist: str, album: str, duration: float
+) -> tuple[object, object, str, str]:
+    """Coba beberapa bentuk kueri sampai ada yang menghasilkan lirik.
+
+    ``/api/get`` dipakai lebih dulu karena murah dan persis: satu rekaman,
+    tanpa daftar panjang. Pencarian longgar hanya dijalankan kalau semua
+    kueri persis gagal, dan dibatasi dua judul saja supaya lagu yang memang
+    tidak ada tidak menghabiskan jatah permintaan LRCLIB.
+
+    Mengembalikan ``(record, hasil_pencarian, judul, artis)`` — judul/artis
+    yang berhasil dipakai lagi saat mencari versi romaji.
+    """
+    queries = search_queries(title, artist)
+    first_title, first_artist = queries[0]
+
+    for index, (track, who) in enumerate(queries):
+        # Album hanya ikut pada kueri pertama. Nama album dari YouTube Music
+        # sering tidak sama dengan yang diunggah ke LRCLIB, jadi kueri
+        # cadangan tidak boleh ikut tersaring karenanya.
+        record = _get_record(track, who, album if index == 0 else "", duration)
+        if _has_lyrics(record):
+            return record, None, track, who
+
+    for track, who in _search_order(queries):
+        found = _search_records(track, who)
+        record = _pick_record(found, track, who, duration)
+        if _has_lyrics(record):
+            return record, found, track, who
+
+    return None, None, first_title, first_artist
+
+
+def _search_order(queries: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Judul asli dulu, lalu judul terpendek (biasanya sudah bersih)."""
+    if len(queries) <= 1:
+        return list(queries)
+    shortest = min(queries[1:], key=lambda item: len(item[0]))
+    order = [queries[0]]
+    if shortest != queries[0]:
+        order.append(shortest)
+    return order
+
+
 def fetch_lyrics(
     title: str,
     artist: str,
@@ -814,37 +990,9 @@ def fetch_lyrics(
                 if restored is not None and not _romaji_missing(cached, restored):
                     return restored
 
-    params: dict[str, object] = {
-        "track_name": title,
-        "artist_name": artist,
-    }
-    if album:
-        params["album_name"] = album
-    if 1 <= duration <= 3600:
-        params["duration"] = int(round(duration))
-
-    record: object = None
-    results: object = None
-    try:
-        record = _request_json("/api/get", params)
-    except _NotFound:
-        record = None
-    except _NetworkError as exc:
-        raise _network_error() from exc
-
-    if not _has_lyrics(record):
-        record = None
-        results = _search_records(title, artist)
-        record = _pick_record(results, title, artist, duration)
-
-        # Judul campuran Hangul/Latin (mis. "긴 소원 (Birthday Wish)") sering
-        # terdaftar di LRCLIB dengan judul Latin saja.
-        fallback = latin_fallback(title)
-        if not _has_lyrics(record) and fallback:
-            more = _search_records(fallback, artist)
-            if isinstance(more, list):
-                results = (results if isinstance(results, list) else []) + more
-            record = _pick_record(more, fallback, artist, duration)
+    record, results, found_title, found_artist = _lookup(
+        title, artist, album, duration
+    )
 
     if not _has_lyrics(record):
         _write_cache(
@@ -870,7 +1018,7 @@ def fetch_lyrics(
         )
         return None
 
-    _attach_romaji(lyrics, results, title, artist, duration)
+    _attach_romaji(lyrics, results, found_title, found_artist, duration)
 
     _write_cache(
         path,

@@ -583,6 +583,104 @@ class LyricsTests(unittest.TestCase):
         self.assertEqual(latin_fallback("봄날"), "")
         self.assertEqual(latin_fallback("Super Shy"), "")
 
+    def test_judul_membawa_nama_artis(self):
+        """YouTube Music mengirim "A2O LITE - NEON" untuk artis "A2O"."""
+        from powertools.lyrics import title_artist_split
+
+        self.assertEqual(
+            title_artist_split("A2O LITE - NEON", "A2O"), ("NEON", "A2O LITE")
+        )
+        self.assertEqual(
+            title_artist_split("NEON - A2O LITE", "A2O"), ("NEON", "A2O LITE")
+        )
+        self.assertEqual(
+            title_artist_split("Taylor Swift - Anti-Hero", "Taylor Swift"),
+            ("Anti-Hero", "Taylor Swift"),
+        )
+        # Judul biasa tidak boleh ikut terpotong hanya karena ada tanda hubung.
+        self.assertIsNone(title_artist_split("Love Story - Part 2", "Love"))
+        self.assertIsNone(title_artist_split("NEON", "A2O"))
+
+    def test_daftar_artis_dipecah(self):
+        from powertools.lyrics import artist_parts, search_queries
+
+        self.assertEqual(artist_parts("A2O LITE & A2O"), ["A2O LITE", "A2O"])
+        self.assertEqual(artist_parts("A2O, A2O LITE"), ["A2O", "A2O LITE"])
+        self.assertEqual(artist_parts("A2O"), [])
+        self.assertEqual(
+            search_queries("NEON", "A2O LITE & A2O"),
+            [
+                ("NEON", "A2O LITE & A2O"),
+                ("NEON", "A2O LITE"),
+                ("NEON", "A2O"),
+            ],
+        )
+
+    def test_nama_artis_kanal_dan_spasi(self):
+        from powertools.lyrics import search_queries
+
+        # Kanal otomatis YouTube: "Artis - Topic".
+        self.assertEqual(
+            search_queries("NEON", "A2O LITE - Topic"),
+            [("NEON", "A2O LITE"), ("NEON", "A2OLITE")],
+        )
+        # LRCLIB membedakan "A2O LITE" dan "A2OLITE"; keduanya dicoba.
+        self.assertEqual(
+            search_queries("NEON", "A2O LITE"),
+            [("NEON", "A2O LITE"), ("NEON", "A2OLITE")],
+        )
+        self.assertEqual(search_queries("NEON", "A2O"), [("NEON", "A2O")])
+
+    def test_kueri_berurutan_dari_ketat_ke_longgar(self):
+        from powertools.lyrics import search_queries
+
+        self.assertEqual(
+            search_queries("A2O LITE - NEON", "A2O"),
+            [
+                ("A2O LITE - NEON", "A2O"),
+                ("NEON", "A2O"),
+                ("NEON", "A2O LITE"),
+            ],
+        )
+        # Lagu tanpa variasi cukup satu kueri.
+        self.assertEqual(
+            search_queries("Super Shy", "NewJeans"), [("Super Shy", "NewJeans")]
+        )
+
+    def test_awalan_artis_pada_judul_diabaikan(self):
+        from unittest import mock
+
+        from powertools import lyrics
+
+        record = {
+            "id": 3,
+            "trackName": "NEON",
+            "artistName": "A2O",
+            "duration": 208,
+            "syncedLyrics": "[00:01.00]halo",
+        }
+        kueri = []
+
+        def fake(path, params):
+            kueri.append((path, params.get("track_name")))
+            if path == "/api/get" and params.get("track_name") == "NEON":
+                return record
+            if path == "/api/get":
+                raise lyrics._NotFound()
+            return []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(lyrics, "_request_json", side_effect=fake):
+                result = lyrics.fetch_lyrics(
+                    "A2O LITE - NEON", "A2O", "", 208, Path(tmp)
+                )
+        self.assertIsNotNone(result)
+        self.assertEqual(result.synced[0].text, "halo")
+        self.assertEqual(
+            kueri,
+            [("/api/get", "A2O LITE - NEON"), ("/api/get", "NEON")],
+        )
+
     def test_muat_ulang_mengabaikan_cache_negatif(self):
         from unittest import mock
 

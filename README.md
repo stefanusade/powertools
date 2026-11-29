@@ -389,9 +389,23 @@ gratis, tanpa API key, dan menyediakan lirik sinkron (LRC) untuk ribuan lagu.
 - Lirik di-cache di `~/.cache/powertools/lyrics` (30 hari), termasuk hasil
   "tidak ditemukan" selama 6 jam supaya tidak menembak API berulang kali.
   Tombol muat ulang menghapus entri lagu itu lebih dulu.
-- Lagu dengan judul campuran aksara (mis. `긴 소원 (Birthday Wish)`) dicari
-  ulang memakai bagian huruf Latinnya kalau judul aslinya tidak ketemu, karena
-  banyak lagu Korea/Jepang terdaftar di LRCLIB dengan judul Latin saja.
+- **Pencarian lirik dibuat longgar kalau perlu.** Kalau kueri pertama
+  (judul + artis apa adanya) gagal, PowerTools mencoba beberapa bentuk lain
+  sebelum menyerah:
+  - **Nama artis di dalam judul** dibuang. YouTube Music sering mengirim
+    `A2O LITE - NEON` untuk artis `A2O`, padahal di LRCLIB lagunya bernama
+    `NEON` saja. Sisi yang cocok dengan nama artis dibuang, dan sisanya dipakai
+    sebagai judul sekaligus artis cadangan.
+  - **Daftar artis gabungan** dipecah (`A2O LITE & A2O` → `A2O LITE`, `A2O`),
+    karena unggahan LRCLIB menuliskan artisnya dengan gaya yang berbeda-beda.
+    Akhiran kanal YouTube `- Topic` dibuang, dan versi tanpa spasi
+    (`A2O LITE` ↔ `A2OLITE`) ikut dicoba karena LRCLIB membedakan keduanya.
+  - **Judul campuran aksara** (mis. `긴 소원 (Birthday Wish)`) dicari ulang
+    memakai bagian huruf Latinnya, karena banyak lagu Korea/Jepang terdaftar
+    dengan judul Latin saja.
+  Tiap lagu maksimal 4 kueri, dan pencarian longgar hanya dijalankan kalau
+  kueri sebelumnya benar-benar gagal — jadi lagu yang sudah ketemu tetap satu
+  permintaan.
 - `lyrics.auto_show` membuat jendela muncul sendiri setiap kali lagu mulai
   diputar (default mati).
 - `lyrics.romanize` (default mati) menentukan tampilan awal romaji; tombol di
