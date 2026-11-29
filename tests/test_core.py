@@ -606,6 +606,11 @@ class LyricsTests(unittest.TestCase):
 
         self.assertEqual(artist_parts("A2O LITE & A2O"), ["A2O LITE", "A2O"])
         self.assertEqual(artist_parts("A2O, A2O LITE"), ["A2O", "A2O LITE"])
+        # Pemutar berbahasa Indonesia menulis kolaborasi dengan "dan".
+        self.assertEqual(
+            artist_parts("A2O dan A2O LITE"), ["A2O", "A2O LITE"]
+        )
+        self.assertEqual(artist_parts("A2O feat. A2O LITE"), ["A2O", "A2O LITE"])
         self.assertEqual(artist_parts("A2O"), [])
         self.assertEqual(
             search_queries("NEON", "A2O LITE & A2O"),
@@ -614,6 +619,40 @@ class LyricsTests(unittest.TestCase):
                 ("NEON", "A2O LITE"),
                 ("NEON", "A2O"),
             ],
+        )
+        self.assertEqual(
+            search_queries("NEON", "A2O dan A2O LITE"),
+            [("NEON", "A2O dan A2O LITE"), ("NEON", "A2O"), ("NEON", "A2O LITE")],
+        )
+
+    def test_kueri_longgar_menolak_lagu_lain(self):
+        """Pencarian longgar tidak boleh mengambil "NEON" milik artis lain."""
+        from powertools.lyrics import _plausible
+
+        lagu_lain = {
+            "trackName": "NEON",
+            "artistName": "DPR LIVE",
+            "duration": 201,
+            "syncedLyrics": "[00:01.00]halo",
+        }
+        self.assertFalse(_plausible(lagu_lain, "NEON", "A2O", 208))
+        # Durasi yang sama masih diterima walau nama artisnya beda penulisan.
+        self.assertTrue(
+            _plausible(
+                {**lagu_lain, "artistName": "A2O LITE / A2O", "duration": 208},
+                "NEON",
+                "A2O",
+                208,
+            )
+        )
+        # Judul berbeda tetap ditolak walau artisnya cocok.
+        self.assertFalse(
+            _plausible(
+                {**lagu_lain, "trackName": "Neon Lights", "artistName": "A2O"},
+                "NEON",
+                "A2O",
+                208,
+            )
         )
 
     def test_nama_artis_kanal_dan_spasi(self):
@@ -680,6 +719,39 @@ class LyricsTests(unittest.TestCase):
             kueri,
             [("/api/get", "A2O LITE - NEON"), ("/api/get", "NEON")],
         )
+
+    def test_hasil_negatif_versi_lama_diabaikan(self):
+        """Setelah aturan pencarian berubah, kegagalan lama dicoba lagi."""
+        from unittest import mock
+
+        from powertools import lyrics
+
+        record = {
+            "id": 5,
+            "trackName": "Lagu",
+            "artistName": "Artis",
+            "duration": 200,
+            "syncedLyrics": "[00:01.00]halo",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / f"{lyrics.cache_key('Lagu', 'Artis', '', 200)}.json"
+            cache.write_text(
+                json.dumps(
+                    {
+                        "saved": time.time(),
+                        "negative": True,
+                        "query": {"title": "Lagu", "artist": "Artis"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.object(
+                lyrics, "_request_json", return_value=record
+            ) as call:
+                result = lyrics.fetch_lyrics("Lagu", "Artis", "", 200, Path(tmp))
+                call.assert_called()
+        self.assertIsNotNone(result)
+        self.assertEqual(result.synced[0].text, "halo")
 
     def test_muat_ulang_mengabaikan_cache_negatif(self):
         from unittest import mock

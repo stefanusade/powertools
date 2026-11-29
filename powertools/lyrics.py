@@ -31,6 +31,10 @@ USER_AGENT = (
 )
 CACHE_TTL = 30 * 86400
 NEGATIVE_TTL = 6 * 3600
+# Versi aturan pencocokan. Hasil "tidak ditemukan" dari versi lama diabaikan
+# supaya lagu yang dulu gagal dicari otomatis dicoba lagi setelah aturan
+# pencarian diperbaiki, tanpa perlu menghapus cache manual.
+MATCH_VERSION = 2
 # Batas kueri cadangan per lagu. Tiap kueri berarti satu permintaan ke LRCLIB,
 # jadi daftarnya harus tetap pendek meski lagunya memang tidak ada.
 MAX_QUERIES = 4
@@ -171,9 +175,13 @@ def latin_fallback(title: str) -> str:
 # Pemisah " - " pada judul. YouTube Music kadang mengirim "Artis - Lagu"
 # sebagai judul, padahal MPRIS sudah punya artis terpisah.
 _DASH_RE = re.compile(r"\s+[-\u2013\u2014]\s+")
-# Pemisah daftar artis: "A2O LITE & A2O", "A2O, A2O LITE", "A2O feat. X".
+# Pemisah daftar artis: "A2O LITE & A2O", "A2O, A2O LITE", "A2O dan A2O LITE".
+# "dan"/"and" ikut dipecah karena pemutar berbahasa Indonesia menuliskan
+# kolaborasi begitu; hasil pecahannya hanya dipakai sebagai kueri cadangan,
+# jadi nama tunggal seperti "Simon and Garfunkel" tetap dicoba utuh dulu.
 _ARTIST_SPLIT_RE = re.compile(
-    r"\s*(?:&|,|;|\+|\bfeat\.?|\bft\.?|\bwith\b|\sx\s)\s*", re.IGNORECASE
+    r"\s*(?:&|,|;|\+|\bfeat\.?|\bft\.?|\bwith\b|\bdan\b|\band\b)\s*|\s+x\s+",
+    re.IGNORECASE,
 )
 _FOLD_RE = re.compile(r"[^0-9a-z]+")
 # Kanal otomatis YouTube memakai nama "Artis - Topic".
@@ -899,6 +907,38 @@ def _get_record(
         raise _network_error() from exc
 
 
+def _plausible(
+    record: object, track: str, artist: str, duration: float
+) -> bool:
+    """Apakah rekaman ini masuk akal untuk lagu yang dicari?
+
+    Kueri longgar (artis dipecah, judul dipotong) bisa mengembalikan lagu
+    berjudul sama milik artis lain. Rekaman hanya diterima kalau judulnya
+    cocok dan salah satu dari dua penanda lain ikut cocok: nama artis atau
+    durasi. Tanpa ini, "NEON" milik artis lain bisa dipakai untuk lagu A2O.
+    """
+    if not isinstance(record, dict) or not _has_lyrics(record):
+        return False
+
+    wanted = _fold(track)
+    raw_title = normalize_text(record.get("trackName") or record.get("name"))
+    if not wanted or not raw_title:
+        return False
+    # Judul rekaman harus sama persis setelah dinormalkan; variasi hanya
+    # ditoleransi untuk hiasan seperti "(Official Video)".
+    if wanted not in {_fold(raw_title), _fold(clean_title(raw_title))}:
+        return False
+
+    folded_artist = _fold(artist)
+    record_artist = _fold(record.get("artistName"))
+    if folded_artist and record_artist:
+        if folded_artist in record_artist or record_artist in folded_artist:
+            return True
+
+    record_duration = _duration_of(record)
+    return duration > 0 and record_duration > 0 and abs(record_duration - duration) <= 3.0
+
+
 def _lookup(
     title: str, artist: str, album: str, duration: float
 ) -> tuple[object, object, str, str]:
@@ -926,7 +966,13 @@ def _lookup(
     for track, who in _search_order(queries):
         found = _search_records(track, who)
         record = _pick_record(found, track, who, duration)
-        if _has_lyrics(record):
+        # Kueri pertama masih dipercaya apa adanya; kueri longgar harus lolos
+        # pemeriksaan kewajaran supaya tidak mengambil lagu lain.
+        if (track, who) == (first_title, first_artist):
+            ok = _has_lyrics(record)
+        else:
+            ok = _plausible(record, track, who, duration)
+        if ok:
             return record, found, track, who
 
     return None, None, first_title, first_artist
@@ -983,7 +1029,8 @@ def fetch_lyrics(
             except (TypeError, ValueError):
                 age = CACHE_TTL + 1
             if cached.get("negative"):
-                if age < NEGATIVE_TTL:
+                fresh = cached.get("version") == MATCH_VERSION
+                if fresh and age < NEGATIVE_TTL:
                     return None
             elif age < CACHE_TTL:
                 restored = _lyrics_from_cache(cached.get("lyrics"))
@@ -1000,6 +1047,7 @@ def fetch_lyrics(
             {
                 "saved": time.time(),
                 "negative": True,
+                "version": MATCH_VERSION,
                 "query": {"title": title, "artist": artist, "album": album},
             },
         )
@@ -1013,6 +1061,7 @@ def fetch_lyrics(
             {
                 "saved": time.time(),
                 "negative": True,
+                "version": MATCH_VERSION,
                 "query": {"title": title, "artist": artist, "album": album},
             },
         )
