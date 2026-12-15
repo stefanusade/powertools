@@ -3,8 +3,11 @@
 // Uji logika opsi Listening to Discord tanpa GNOME Shell:
 // `gjs -m tests/js/discord_test.js`.
 
-import {discordOptionFor} from
-    '../../gnome-extension/powertools@local/discord_option.js';
+import {
+    discordActivityVerb,
+    discordOptionFor,
+    discordOptionLabel,
+} from '../../gnome-extension/powertools@local/discord_option.js';
 
 let failures = 0;
 
@@ -84,6 +87,29 @@ equal('target terpilih ditandai aktif', active.active, true);
 equal('kandidat baru menang atas penanda aktif',
     discordOptionFor({...base, selected: selectedState.selected},
         'org.mpris.MediaPlayer2.spotify', now).active, false);
+
+equal('sumber kandidat dikembalikan',
+    offered.source, 'spotify');
+equal('sumber target terpilih dikembalikan',
+    active.source, 'spotify');
+
+equal('Spotify memakai Listening', discordActivityVerb('spotify'), 'Listening');
+equal('YouTube Music memakai Listening',
+    discordActivityVerb('youtube-music'), 'Listening');
+equal('YouTube memakai Watching',
+    discordActivityVerb('youtube'), 'Watching');
+equal('Netflix memakai Watching',
+    discordActivityVerb('netflix'), 'Watching');
+equal('sumber tak dikenal memakai Listening',
+    discordActivityVerb('vlc'), 'Listening');
+equal('label Spotify', discordOptionLabel('Listening', false),
+    'Listening to Discord');
+equal('label Netflix', discordOptionLabel('Watching', false),
+    'Watching on Discord');
+equal('label aktif', discordOptionLabel('Listening', true),
+    'Listening to Discord ✓');
+equal('label Netflix aktif', discordOptionLabel('Watching', true),
+    'Watching on Discord ✓');
 
 if (failures > 0) {
     printerr(`${failures} pemeriksaan gagal`);

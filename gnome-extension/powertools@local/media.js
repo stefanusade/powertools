@@ -22,7 +22,11 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {buildTabs, pidFromBusName, resolveTab} from './tabs.js';
-import {discordOptionFor} from './discord_option.js';
+import {
+    discordActivityVerb,
+    discordOptionFor,
+    discordOptionLabel,
+} from './discord_option.js';
 
 const BUS_PREFIX = 'org.mpris.MediaPlayer2';
 const PLAYER_IFACE = 'org.mpris.MediaPlayer2.Player';
@@ -438,37 +442,6 @@ export class MediaIsland {
         row.add_child(controls);
         this._island.add_child(row);
 
-        this._discordRow = makeBox(false, 'pt-media-discord-row', {
-            visible: false,
-            x_expand: true,
-        });
-        const discordContent = makeBox(false, null, {
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        discordContent.layout_manager.spacing = 6;
-        this._discordIcon = new St.Icon({
-            icon_name: 'audio-headphones-symbolic',
-            icon_size: 14,
-            style_class: 'pt-media-discord-icon',
-        });
-        discordContent.add_child(this._discordIcon);
-        this._discordLabel = new St.Label({
-            text: 'Listening to Discord',
-            style_class: 'pt-media-discord-label',
-        });
-        discordContent.add_child(this._discordLabel);
-        this._discordButton = new St.Button({
-            style_class: 'pt-media-discord',
-            can_focus: false,
-            reactive: true,
-            track_hover: true,
-            x_align: Clutter.ActorAlign.CENTER,
-            child: discordContent,
-        });
-        this._discordButton.connect('clicked', () => this._selectDiscord());
-        this._discordRow.add_child(this._discordButton);
-        this._island.add_child(this._discordRow);
-
         const progressRow = makeBox(false, 'pt-media-progress', {
             x_expand: true,
         });
@@ -523,6 +496,40 @@ export class MediaIsland {
         progressRow.add_child(this._time);
         this._island.add_child(progressRow);
         this._progressRow = progressRow;
+
+        // Opsi opt-in berada di bawah seek bar dan membentang penuh.
+        this._discordRow = makeBox(false, 'pt-media-discord-row', {
+            visible: false,
+            x_expand: true,
+        });
+        const discordContent = makeBox(false, null, {
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        discordContent.layout_manager.spacing = 6;
+        this._discordIcon = new St.Icon({
+            icon_name: 'audio-headphones-symbolic',
+            icon_size: 14,
+            style_class: 'pt-media-discord-icon',
+        });
+        discordContent.add_child(this._discordIcon);
+        this._discordLabel = new St.Label({
+            text: 'Listening to Discord',
+            style_class: 'pt-media-discord-label',
+        });
+        discordContent.add_child(this._discordLabel);
+        this._discordButton = new St.Button({
+            style_class: 'pt-media-discord',
+            can_focus: false,
+            reactive: true,
+            track_hover: true,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            child: discordContent,
+        });
+        this._discordButton.connect('clicked', () => this._selectDiscord());
+        this._discordRow.add_child(this._discordButton);
+        this._island.add_child(this._discordRow);
 
         // Tab ada di atas: satu tab per pemutar MPRIS, ditambah tab jendela
         // browser (aplikasi web) yang tidak diekspos MPRIS. Dengan tab, dua
@@ -982,7 +989,19 @@ export class MediaIsland {
         // kalau isinya sama; membangun ulang terus-menerus membuat tab
         // berkedip dan menghapus status hover.
         const signature = tabs
-            .map(tab => [tab.key, tab.label, tab.playing, tab.title].join('\u0001'))
+            .map(tab => {
+                const metadata = tab.kind === 'player'
+                    ? tab.player?.metadata()
+                    : null;
+                return [
+                    tab.key,
+                    tab.label,
+                    tab.playing,
+                    tab.title,
+                    metadata?.artist ?? '',
+                    metadata?.artUrl ?? '',
+                ].join('\u0001');
+            })
             .join('\u0002');
         const changed = signature !== this._tabsSignature;
         this._tabsSignature = signature;
@@ -1086,7 +1105,8 @@ export class MediaIsland {
         const player = tab?.kind === 'player' ? tab.player : null;
         const option = discordOptionFor(
             this._discordState, player?.owner ?? '');
-        const {visible: show, active, candidate} = option;
+        const {visible: show, active, candidate, source} = option;
+        const verb = discordActivityVerb(source);
 
         this._discordCandidate = candidate;
         this._discordRow.visible = show;
@@ -1111,9 +1131,7 @@ export class MediaIsland {
             this._discordButton.add_style_class_name('pt-media-discord-active');
         else
             this._discordButton.remove_style_class_name('pt-media-discord-active');
-        this._discordLabel.text = active
-            ? 'Listening to Discord ✓'
-            : 'Listening to Discord';
+        this._discordLabel.text = discordOptionLabel(verb, active);
     }
 
     _markDiscordSeen(owner, trackKey) {
@@ -1753,13 +1771,31 @@ export class MediaIsland {
             return;
         }
         if (url.startsWith('file:')) {
-            const file = Gio.File.new_for_uri(url);
-            if (file.query_exists(null))
-                this._applyArt(file, token);
+            // Chromium/Brave kadang mengirim Metadata sebelum berkas cover
+            // selesai dibuat; coba lagi sebentar jangan langsung menyerah.
+            this._artFromFile(url, token, 0);
             return;
         }
         if (url.startsWith('http://') || url.startsWith('https://'))
             this._artFromNetwork(url, token);
+    }
+
+    _artFromFile(url, token, attempt) {
+        if (token !== this._artToken || !this._coverIcon)
+            return;
+        const file = Gio.File.new_for_uri(url);
+        if (file.query_exists(null)) {
+            this._applyArt(file, token);
+            return;
+        }
+        if (attempt >= 10)
+            return;
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => {
+            if (token !== this._artToken || this._destroyed)
+                return GLib.SOURCE_REMOVE;
+            this._artFromFile(url, token, attempt + 1);
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _applyArt(file, token) {

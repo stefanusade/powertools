@@ -50,13 +50,13 @@
 }
 
 .pt-media-discord-row {
-    margin-top: 6px;
+    margin-top: 7px;
 }
 
 .pt-media-discord {
-    padding: 4px 11px;
+    padding: 6px 12px;
     border: 1px solid rgba(143, 155, 255, 0.55);
-    border-radius: 99px;
+    border-radius: 12px;
     background-color: rgba(88, 101, 242, 0.28);
     color: #ffffff;
 }
