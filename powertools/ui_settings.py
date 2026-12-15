@@ -85,9 +85,9 @@ MODULE_INFO = {
     ),
     "discord": (
         "audio-headphones-symbolic",
-        "Opsional",
+        "Opt-in lewat island",
         "Tampilkan media yang sedang diputar sebagai status Listening to "
-        "atau Watching di Discord.",
+        "atau Watching di Discord setelah Anda memilih opsi di dynamic island.",
         "Mematikan: koneksi IPC ke Discord ditutup dan status Listening "
         "to/Watching langsung dihapus.",
     ),
@@ -577,6 +577,19 @@ class SettingsWindow(Gtk.ApplicationWindow):
             xalign=0, wrap=True)
         hint.add_css_class("pt-faint")
         box.append(hint)
+
+        optin_hint = Gtk.Label(
+            label="Listening to/Watching tidak dikirim otomatis. Saat media "
+                  "mulai diputar dan Discord aktif, dynamic island menampilkan "
+                  "opsi \"Listening to Discord\". Opsi itu tetap tersedia "
+                  "selama 2 menit bila diabaikan. Saat pemutar atau platform "
+                  "lain mulai memutar, opsi muncul lagi; jika diabaikan status "
+                  "Discord tetap mengikuti pilihan sebelumnya, jika dipilih "
+                  "status langsung beralih ke media baru.",
+            xalign=0, wrap=True)
+        optin_hint.add_css_class("pt-faint")
+        optin_hint.set_margin_top(4)
+        box.append(optin_hint)
 
         self._discord_pwa_hint = Gtk.Label(
             label="Deteksi aplikasi web (PWA) belum aktif: ekstensi GNOME "

@@ -49,6 +49,41 @@
     margin-top: 4px;
 }
 
+.pt-media-discord-row {
+    margin-top: 6px;
+}
+
+.pt-media-discord {
+    padding: 4px 11px;
+    border: 1px solid rgba(143, 155, 255, 0.55);
+    border-radius: 99px;
+    background-color: rgba(88, 101, 242, 0.28);
+    color: #ffffff;
+}
+
+.pt-media-discord:hover {
+    background-color: rgba(88, 101, 242, 0.46);
+}
+
+.pt-media-discord:active {
+    background-color: rgba(88, 101, 242, 0.62);
+}
+
+.pt-media-discord-active {
+    background-color: rgba(88, 101, 242, 0.20);
+    border-color: rgba(143, 155, 255, 0.32);
+}
+
+.pt-media-discord-label {
+    font-size: 10px;
+    font-weight: 600;
+    color: #ffffff;
+}
+
+.pt-media-discord-icon {
+    color: rgba(255, 255, 255, 0.86);
+}
+
 .pt-media-button {
     width: 28px;
     height: 28px;

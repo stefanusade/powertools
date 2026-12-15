@@ -58,6 +58,12 @@ GNOME lain (Ubuntu, Fedora, Arch) dan punya fallback untuk sesi X11.
   (aplikasi yang sering dipakai naik ke atas).
 - Kalkulator aman tanpa `eval`: `12*8`, `sqrt(2)`, `pi*2`, `50% of 240`,
   `15% dari 200`. `Enter` menyalin hasilnya.
+- Draft query dipertahankan saat launcher kehilangan fokus atau disembunyikan
+  sementara, jadi perhitungan setengah jalan tidak hilang saat pindah jendela.
+  Teks lama otomatis terseleksi saat dibuka lagi (langsung terganti bila
+  mengetik). `Esc` membatalkan dan mengosongkan draft; `Ctrl+U` menghapus isi
+  entry tanpa menutup launcher. Draft hanya ada di memori, tidak ditulis ke
+  disk.
 - Pintasan cepat: `Riwayat Clipboard`, `Ambil Warna`, `Lirik Mengambang`,
   `Pengaturan`.
 - Kalau tidak ada yang cocok: tawaran cari di web (Google).
@@ -145,12 +151,21 @@ album, dan progress bar yang berjalan sendiri. Sumber musik memakai
 Sumbernya MPRIS yang sama dengan dynamic island dan lirik, jadi berlaku untuk
 Spotify, VLC, mpv, browser, dan pemutar lain.
 
-Fitur ini **mati secara default**. Setelah dinyalakan, PowerTools memakai
-Application ID bawaan supaya langsung bekerja tanpa langkah tambahan:
+Fitur ini **mati secara default**, dan setelah modul dinyalakan pun status
+Discord **tidak dikirim otomatis**. Pengguna wajib memilih opsi
+**Listening to Discord** di dynamic island:
 
-**Pengaturan** → **Discord Listening** → nyalakan saklar modul. Spotify,
-YouTube, Netflix, dan YouTube Music langsung memakai preset masing-masing;
-sumber lain memakai preset **PowerTools (umum)**.
+**Pengaturan** → **Discord Listening** → nyalakan saklar modul. PowerTools
+memantau pemutar MPRIS dan memeriksa apakah Discord desktop aktif. Saat media
+mulai diputar, dynamic island menampilkan opsi **Listening to Discord** pada
+tab pemutar tersebut. Status baru dikirim setelah opsi diklik.
+
+Opsi tetap tersedia selama **2 menit** jika diabaikan. Jika pemutar atau
+platform lain mulai memutar, opsi muncul lagi untuk pemutar baru itu: bila
+diabaikan, status Discord tetap mengikuti pilihan sebelumnya; bila dipilih,
+status langsung beralih ke media baru. Pergantian lagu di pemutar yang sama
+tidak memunculkan opsi baru. Spotify, YouTube, Netflix, dan YouTube Music
+memakai preset masing-masing; sumber lain memakai preset **PowerTools (umum)**.
 
 Application ID **tidak perlu diketik**. Semua ID sudah paten dan disediakan
 PowerTools; yang diatur hanya **sumber mana yang memakai judul mana**.
@@ -189,7 +204,9 @@ saat lagu berhenti, modul dimatikan, atau Discord ditutup.
 `discord.show_album_art` mengirim cover album `http(s)`.
 
 Discord harus berjalan dan PowerTools harus tetap di background
-(`resident: true`, default) agar status terus diperbarui.
+(`resident: true`, default) agar status terus diperbarui. Jika Discord belum
+berjalan, opsi Listening to tidak ditampilkan di dynamic island sampai
+koneksi IPC ke Discord tersedia.
 
 #### Kata kerja dan judul mengikuti preset
 
@@ -796,7 +813,7 @@ powertools config set modules.lyrics false             # matikan lirik
 powertools config set lyrics.pinned true               # sematkan jendela lirik
 powertools config set lyrics.auto_show true            # muncul saat lagu diputar
 powertools config set lyrics.opacity 60               # latar lirik lebih tembus
-powertools config set modules.discord true             # aktifkan Listening to/Watching
+powertools config set modules.discord true             # aktifkan modul Discord Listening (opt-in lewat island)
 powertools config set discord.app_ids.brave 1573959687760646274  # contoh: Brave → preset YouTube Music
 powertools config set discord.use_builtin_ids false    # hanya ID sendiri
 powertools config set discord.app_id 123456789012345678
@@ -981,7 +998,7 @@ mati dan `gnome-extensions info` menampilkan `State: INITIALIZED` dengan
 | Jendela lirik masih muncul di taskbar | `lyrics.hide_from_taskbar` harus `true` dan ekstensi berstatus `ACTIVE` (`powertools doctor`). Setelah memperbarui PowerTools, jalankan `./install.sh` lalu logout/login sekali — kode ekstensi lama belum punya penanda taskbar. |
 | Ikon PowerTools tidak ada di panel | Ekstensi belum aktif atau shell belum memuat versi baru. Jalankan `powertools bridge`, lalu logout/login sekali. |
 | Fitur baru tidak muncul di GUI / hotkey | Yang dijalankan adalah salinan terpasang di `~/.local/share/powertools/app`, bukan folder repo. Jalankan `./install.sh` lagi, tutup-buka jendela Pengaturan, lalu logout/login sekali untuk ekstensi GNOME. |
-| Status/tampilan Discord tidak sesuai | Pastikan modul **Discord Listening** aktif dan aplikasi Discord desktop sedang berjalan, `resident` bernilai `true`, serta `powertools doctor` menunjukkan preset Application ID yang dipakai. Cek socket dengan `ls "$XDG_RUNTIME_DIR"/discord-ipc-*` (Flatpak: `"$XDG_RUNTIME_DIR"/app/com.discordapp.Discord/`). |
+| Status/tampilan Discord tidak sesuai | Pastikan modul **Discord Listening** aktif dan aplikasi Discord desktop sedang berjalan, `resident` bernilai `true`, serta `powertools doctor` menunjukkan preset Application ID yang dipakai. Status baru tampil setelah Anda memilih opsi **Listening to Discord** di dynamic island saat media mulai diputar; opsi tetap tersedia 2 menit bila diabaikan. Cek socket dengan `ls "$XDG_RUNTIME_DIR"/discord-ipc-*` (Flatpak: `"$XDG_RUNTIME_DIR"/app/com.discordapp.Discord/`). |
 | Sumber di Pengaturan tidak cocok dengan aplikasi yang terbuka | Daftar diambil dari pemutar MPRIS yang benar-benar terbuka; tekan **Muat ulang daftar aplikasi**. Pemutar tanpa sesi media (belum memutar apa pun) belum punya nama MPRIS, jadi belum muncul. |
 | Aplikasi web (PWA) tidak terdeteksi terpisah dari browsernya | Pembedaan PWA memakai daftar jendela dari ekstensi GNOME, dan kode ekstensi hanya dimuat saat login. Jalankan `./install.sh`, lalu **logout dan login lagi**; Pengaturan menampilkan peringatan selama metode itu belum tersedia. |
 | YouTube dan YouTube Music bersamaan | MPRIS hanya satu pemutar per proses browser, jadi keduanya tampil sebagai **satu** tab pemutar. Yang bisa dipisah adalah jendelanya: buka YouTube Music sebagai aplikasi web (PWA) atau di jendela Brave lain, lalu tab jendela itu muncul berdampingan dengan tab pemutar. Lihat [sumber di browser](#sumber-di-browser-dan-aplikasi-web-pwa). |
@@ -1117,6 +1134,7 @@ powertools/               aplikasi GTK4
   ui_settings.py          jendela pengaturan (tab vertikal per modul)
   lyrics.py               klien LRCLIB, parser LRC, cache, transliterasi Hangul
   discord.py              klien IPC Discord Rich Presence (Listening to/Watching)
+  discord_consent.py      opt-in 2 menit + kandidat pemutar untuk dynamic island
   sources.py              penamaan sumber MPRIS + preset Application ID + tipe activity
   mpris.py                pemantau MPRIS untuk lagu & posisi
   webapps.py              deteksi PWA browser dari jendela + berkas .desktop
@@ -1132,6 +1150,7 @@ gnome-extension/powertools@local/   jembatan GNOME Shell
   extension.js                      clipboard, hotkey, pin lirik, autostart
   media.js                          dynamic island MPRIS
   tabs.js                           penyusunan tab (pemutar + jendela browser)
+  discord_option.js                 logika opsi Listening to Discord di island
   stylesheet.css                    gaya widget media
   schemas/                          pengaturan ekstensi
 tests/test_core.py                  tes unit inti

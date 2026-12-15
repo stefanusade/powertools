@@ -19,6 +19,10 @@ APP_ID = "io.github.powertools.App"
 APP_NAME = "PowerTools"
 VERSION = "0.1.0"
 
+#: Antarmuka D-Bus milik service untuk opsi Listening to di dynamic island.
+DISCORD_BUS_PATH = "/io/github/powertools/App/Discord"
+DISCORD_BUS_IFACE = "io.github.powertools.App.Discord"
+
 DEFAULTS: dict[str, Any] = {
     # Proses tetap hidup di background supaya popup muncul instan.
     # Set false kalau lebih mementingkan RAM kosong saat idle.
@@ -114,6 +118,8 @@ DEFAULTS: dict[str, Any] = {
         # Kirim cover album http(s) sebagai large_image. Cover file:// dan
         # data: dilewati karena Discord tidak bisa mengambilnya.
         "show_album_art": True,
+        # Catatan: Listening to/Watching selalu opt-in lewat dynamic island.
+        # Tidak ada saklar "otomatis" untuk mengirim activity tanpa dipilih.
     },
 }
 

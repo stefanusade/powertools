@@ -22,11 +22,17 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {buildTabs, pidFromBusName, resolveTab} from './tabs.js';
+import {discordOptionFor} from './discord_option.js';
 
 const BUS_PREFIX = 'org.mpris.MediaPlayer2';
 const PLAYER_IFACE = 'org.mpris.MediaPlayer2.Player';
 const ROOT_IFACE = 'org.mpris.MediaPlayer2';
 const OBJECT_PATH = '/org/mpris/MediaPlayer2';
+
+const APP_ID = 'io.github.powertools.App';
+const DISCORD_PATH = '/io/github/powertools/App/Discord';
+const DISCORD_IFACE = 'io.github.powertools.App.Discord';
+const DISCORD_POLL_MS = 1000;
 
 // playerctld adalah proksi yang meneruskan pemutar lain; kalau ikut dibaca
 // setiap lagu akan muncul dua kali.
@@ -273,6 +279,13 @@ export class MediaIsland {
         //: Kelas jendela → nama aplikasi web, dibaca sekali per kelas.
         this._appNames = new Map();
 
+        //: Status opt-in Listening to Discord dari service Python.
+        this._discordState = null;
+        this._discordCandidate = null;
+        this._discordFetchPending = false;
+        this._discordFetchAgain = false;
+        this._discordLastFetch = 0;
+
         this._signalIds = [];
         this._settingsIds = [];
 
@@ -423,6 +436,37 @@ export class MediaIsland {
 
         row.add_child(controls);
         this._island.add_child(row);
+
+        this._discordRow = makeBox(false, 'pt-media-discord-row', {
+            visible: false,
+            x_expand: true,
+        });
+        const discordContent = makeBox(false, null, {
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        discordContent.layout_manager.spacing = 6;
+        this._discordIcon = new St.Icon({
+            icon_name: 'audio-headphones-symbolic',
+            icon_size: 14,
+            style_class: 'pt-media-discord-icon',
+        });
+        discordContent.add_child(this._discordIcon);
+        this._discordLabel = new St.Label({
+            text: 'Listening to Discord',
+            style_class: 'pt-media-discord-label',
+        });
+        discordContent.add_child(this._discordLabel);
+        this._discordButton = new St.Button({
+            style_class: 'pt-media-discord',
+            can_focus: false,
+            reactive: true,
+            track_hover: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            child: discordContent,
+        });
+        this._discordButton.connect('clicked', () => this._selectDiscord());
+        this._discordRow.add_child(this._discordButton);
+        this._island.add_child(this._discordRow);
 
         const progressRow = makeBox(false, 'pt-media-progress', {
             x_expand: true,
@@ -780,6 +824,7 @@ export class MediaIsland {
 
         this._updateProgress();
         this._pollPosition();
+        this._fetchDiscordState();
 
         const now = nowMs();
         // Jendela tidak memberi sinyal saat dibuka/ditutup, jadi daftar tab
@@ -956,6 +1001,10 @@ export class MediaIsland {
 
         this._activeTab = tab;
         this._active = tab.kind === 'player' ? tab.player : null;
+        if (force)
+            this._fetchDiscordState(true);
+        else
+            this._fetchDiscordState();
         if (force || (this._shown && changed))
             this._render(tabs, tab);
     }
@@ -972,6 +1021,122 @@ export class MediaIsland {
         });
     }
 
+    // ------------------------------------------------- Listening to Discord
+    // Service Python adalah sumber kebenaran opt-in: ia memantau semua pemutar
+    // MPRIS, memeriksa apakah Discord aktif, dan menyimpan pilihan pengguna.
+    // Dynamic island hanya menampilkan kandidat/pilihan yang dikirim service.
+    _fetchDiscordState(force = false) {
+        if (this._destroyed || !Gio.DBus.session)
+            return;
+        if (this._discordFetchPending) {
+            if (force)
+                this._discordFetchAgain = true;
+            return;
+        }
+        const now = nowMs();
+        if (!force && now - this._discordLastFetch < DISCORD_POLL_MS)
+            return;
+        this._discordFetchPending = true;
+        this._discordLastFetch = now;
+
+        try {
+            Gio.DBus.session.call(
+                APP_ID,
+                DISCORD_PATH,
+                DISCORD_IFACE,
+                'GetDiscordState',
+                null,
+                null,
+                Gio.DBusCallFlags.NONE,
+                800,
+                null,
+                (bus, result) => {
+                    this._discordFetchPending = false;
+                    if (this._destroyed)
+                        return;
+                    try {
+                        const [raw] = unpack(bus.call_finish(result), ['']);
+                        const data = JSON.parse(String(raw || '{}'));
+                        this._discordState = data && typeof data === 'object'
+                            ? data
+                            : null;
+                    } catch (e) {
+                        this._discordState = null;
+                    }
+                    if (this._discordFetchAgain) {
+                        this._discordFetchAgain = false;
+                        this._fetchDiscordState(true);
+                        return;
+                    }
+                    if (this._shown)
+                        this._applyDiscordUi();
+                });
+        } catch (e) {
+            this._discordFetchPending = false;
+            debug('status Discord gagal:', e.message);
+        }
+    }
+
+    _applyDiscordUi() {
+        if (!this._discordRow || this._destroyed)
+            return;
+
+        const tab = this._activeTab;
+        const player = tab?.kind === 'player' ? tab.player : null;
+        const option = discordOptionFor(
+            this._discordState, player?.owner ?? '');
+        const {visible: show, active, candidate} = option;
+
+        this._discordCandidate = candidate;
+        this._discordRow.visible = show;
+        if (!show)
+            return;
+
+        this._discordButton.reactive = !active;
+        if (active)
+            this._discordButton.add_style_class_name('pt-media-discord-active');
+        else
+            this._discordButton.remove_style_class_name('pt-media-discord-active');
+        this._discordLabel.text = active
+            ? 'Listening to Discord ✓'
+            : 'Listening to Discord';
+    }
+
+    _selectDiscord() {
+        const tab = this._activeTab;
+        const player = tab?.kind === 'player' ? tab.player : null;
+        const candidate = this._discordCandidate;
+        if (!player?.owner || !candidate || !Gio.DBus.session)
+            return;
+
+        try {
+            Gio.DBus.session.call(
+                APP_ID,
+                DISCORD_PATH,
+                DISCORD_IFACE,
+                'SelectDiscord',
+                new GLib.Variant('(ss)', [
+                    player.owner,
+                    String(candidate.key ?? ''),
+                ]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                1200,
+                null,
+                (bus, result) => {
+                    try {
+                        bus.call_finish(result);
+                    } catch (e) {
+                        debug('SelectDiscord gagal:', e.message);
+                        return;
+                    }
+                    this._fetchDiscordState(true);
+                });
+        } catch (e) {
+            debug('SelectDiscord gagal:', e.message);
+        }
+    }
+
     _render(tabs, tab) {
         this._renderTabs(tabs, tab);
         if (tab.kind === 'window') {
@@ -981,8 +1146,10 @@ export class MediaIsland {
 
         const player = tab.player;
         const metadata = player?.metadata();
-        if (!metadata)
+        if (!metadata) {
+            this._applyDiscordUi();
             return;
+        }
 
         this._title.text = metadata.title || 'Tanpa judul';
         const source = tab.label || player.displayName();
@@ -1001,6 +1168,7 @@ export class MediaIsland {
 
         this._setCover(metadata.artUrl);
         this._updateProgress();
+        this._applyDiscordUi();
     }
 
     // Tab jendela: MPRIS tidak melaporkan posisi, durasi, atau kontrol untuk
@@ -1016,6 +1184,7 @@ export class MediaIsland {
         this._progressRow.visible = false;
         this._time.text = '';
         this._setCover('');
+        this._applyDiscordUi();
     }
 
     // Lebar tab diperkirakan dari panjang label, bukan diukur: label selalu

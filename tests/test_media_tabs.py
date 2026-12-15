@@ -14,21 +14,28 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tests" / "js" / "tabs_test.js"
+DISCORD_SCRIPT = ROOT / "tests" / "js" / "discord_test.js"
 
 
 class TabsJsTests(unittest.TestCase):
-    def test_logika_tab(self):
+    def _run(self, script: Path):
         gjs = shutil.which("gjs")
         if gjs is None:
             self.skipTest("gjs tidak terpasang")
         result = subprocess.run(
-            [gjs, "-m", str(SCRIPT)],
+            [gjs, "-m", str(script)],
             capture_output=True,
             text=True,
             timeout=120,
         )
         self.assertEqual(
             result.returncode, 0, result.stdout + result.stderr)
+
+    def test_logika_tab(self):
+        self._run(SCRIPT)
+
+    def test_opsi_listening_to_discord(self):
+        self._run(DISCORD_SCRIPT)
 
 
 if __name__ == "__main__":

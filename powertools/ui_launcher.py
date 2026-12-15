@@ -78,6 +78,7 @@ class LauncherWindow(Gtk.ApplicationWindow):
         self._apps: list[AppEntry] = []
         self._ignore_focus_loss_until = 0.0
         self._was_active = False
+        self._reset_on_show = False
 
         self.set_title("PowerTools Launcher")
         self.set_icon_name(config.APP_ID)
@@ -146,7 +147,7 @@ class LauncherWindow(Gtk.ApplicationWindow):
 
         surface.append(
             ui.hint_bar(
-                "↑↓ pilih   ·   Enter jalankan   ·   Esc tutup",
+                "↑↓ pilih   ·   Enter jalankan   ·   Ctrl+U hapus   ·   Esc batal",
                 "PowerToys Run",
             )
         )
@@ -166,7 +167,9 @@ class LauncherWindow(Gtk.ApplicationWindow):
         if self.get_visible() and self.is_active():
             self.hide_window()
             return
-        self._entry.set_text("")
+        if self._reset_on_show:
+            self._reset_on_show = False
+            self._entry.set_text("")
         self._refresh()
         self.set_visible(True)
         self.present()
@@ -342,7 +345,11 @@ class LauncherWindow(Gtk.ApplicationWindow):
 
     def _on_key_pressed(self, controller, keyval, keycode, state) -> bool:
         if keyval == Gdk.KEY_Escape:
+            self._entry.set_text("")
             self.hide_window()
+            return True
+        if keyval in (Gdk.KEY_u, Gdk.KEY_U) and state & Gdk.ModifierType.CONTROL_MASK:
+            self._entry.set_text("")
             return True
         if keyval in (Gdk.KEY_Up, Gdk.KEY_KP_Up):
             self._move_selection(-1)
@@ -357,6 +364,8 @@ class LauncherWindow(Gtk.ApplicationWindow):
 
     # ----------------------------------------------------------------- execute
     def _execute(self, result: Result) -> None:
+        # Aksi yang dijalankan mengakhiri sesi; bukaan berikutnya mulai bersih.
+        self._reset_on_show = True
         if result.kind == "app" and result.app is not None:
             info = result.app.info
             self.hide_window()
@@ -390,6 +399,8 @@ class LauncherWindow(Gtk.ApplicationWindow):
     # ------------------------------------------------------------------- focus
     def _focus_entry(self) -> bool:
         self._entry.grab_focus()
+        # Teks lama tetap terlihat, tetapi langsung terganti bila mengetik.
+        self._entry.select_region(0, -1)
         return False
 
     def _on_active_changed(self, window, pspec) -> None:

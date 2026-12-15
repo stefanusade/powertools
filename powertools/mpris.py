@@ -222,6 +222,28 @@ def _track_key(metadata: dict | None) -> str:
     )
 
 
+def _make_track(owner: str, metadata: dict, playing: bool) -> Track:
+    title = str(metadata.get("title") or "")
+    album = str(metadata.get("album") or "")
+    return Track(
+        key=_track_key(metadata),
+        title=title,
+        artist=str(metadata.get("artist") or ""),
+        album=album,
+        length_us=int(metadata.get("length_us") or 0),
+        playing=playing,
+        owner=owner,
+        track_id=str(metadata.get("track_id") or ""),
+        art_url=str(metadata.get("art_url") or ""),
+        source=detect_source(
+            owner,
+            title,
+            album,
+            url=str(metadata.get("url") or ""),
+        ),
+    )
+
+
 class _Player:
     __slots__ = (
         "owner",
@@ -232,6 +254,7 @@ class _Player:
         "position_at",
         "position_pending",
         "position_token",
+        "last_poll",
         "last_change",
         "track_key",
         "status",
@@ -246,6 +269,7 @@ class _Player:
         self.position_at = GLib.get_monotonic_time()
         self.position_pending = False
         self.position_token = 0
+        self.last_poll = 0.0
         self.last_change = 0.0
         self.track_key = ""
         self.status = "Stopped"
@@ -281,23 +305,46 @@ class MprisWatcher:
         self,
         on_track: Callable[[Track | None], None],
         on_position: Callable[[float, bool], None],
+        *,
+        on_players: Callable[[list[Track]], None] | None = None,
+        on_player_position: Callable[[str, float, bool], None] | None = None,
     ) -> None:
         self._on_track = on_track
         self._on_position = on_position
+        self._on_players = on_players
+        self._on_player_position = on_player_position
         self._bus: Gio.DBusConnection | None = None
         self._players: dict[str, _Player] = {}
         self._active: _Player | None = None
         self._name_id = 0
         self._timer = 0
-        self._last_poll = 0.0
         self._started = False
         self._destroyed = False
         self._current_key = ""
         self._current_track: Track | None = None
+        self._tracks_by_owner: dict[str, Track] = {}
+        self._tracks_sig = ""
 
     @property
     def current_track(self) -> Track | None:
         return self._current_track
+
+    def tracks(self) -> list[Track]:
+        """Snapshot semua pemutar yang punya metadata (termasuk yang dijeda)."""
+        return list(self._tracks_by_owner.values())
+
+    def track_for(self, owner: str) -> Track | None:
+        return self._tracks_by_owner.get(str(owner or ""))
+
+    def position_for(self, owner: str) -> tuple[float, bool]:
+        """Posisi (detik) dan status putar satu pemutar, untuk Discord."""
+        player = self._players.get(str(owner or ""))
+        if player is None or player.proxy is None:
+            return 0.0, False
+        return (
+            max(0.0, player.estimated_position() / 1_000_000.0),
+            player.is_playing(),
+        )
 
     # ------------------------------------------------------------- lifecycle
     def start(self) -> None:
@@ -344,6 +391,8 @@ class MprisWatcher:
         self._active = None
         self._current_key = ""
         self._current_track = None
+        self._tracks_by_owner = {}
+        self._tracks_sig = ""
         self._bus = None
 
     def _disconnect(self, player: _Player) -> None:
@@ -505,12 +554,37 @@ class MprisWatcher:
         )
         return max(pool, key=lambda player: player.last_change) if pool else None
 
+    def _update_tracks(self, players: list[_Player]) -> None:
+        """Bangun snapshot semua pemutar dan kabari kalau isinya berubah."""
+        tracks: dict[str, Track] = {}
+        for player in players:
+            metadata = player.metadata()
+            if metadata is None:
+                continue
+            tracks[player.owner] = _make_track(
+                player.owner, metadata, player.is_playing()
+            )
+        self._tracks_by_owner = tracks
+        signature = "\n".join(
+            f"{owner}\x1f{track.key}\x1f{int(track.playing)}\x1f{track.source}"
+            for owner, track in sorted(tracks.items())
+        )
+        if signature == self._tracks_sig:
+            return
+        self._tracks_sig = signature
+        if self._on_players is not None:
+            try:
+                self._on_players(list(tracks.values()))
+            except Exception:
+                pass
+
     def _refresh(self, force: bool = False) -> None:
         if self._destroyed:
             return
         players = self._visible_players()
         active = self._choose_active(players)
         self._active = active
+        self._update_tracks(players)
 
         if active is None:
             if force or self._current_track is not None:
@@ -526,22 +600,8 @@ class MprisWatcher:
         if force or identity != self._current_key:
             self._current_key = identity
             if metadata is not None:
-                self._current_track = Track(
-                    key=key,
-                    title=str(metadata.get("title") or ""),
-                    artist=str(metadata.get("artist") or ""),
-                    album=str(metadata.get("album") or ""),
-                    length_us=int(metadata.get("length_us") or 0),
-                    playing=playing,
-                    owner=active.owner,
-                    track_id=str(metadata.get("track_id") or ""),
-                    art_url=str(metadata.get("art_url") or ""),
-                    source=detect_source(
-                        active.owner,
-                        str(metadata.get("title") or ""),
-                        str(metadata.get("album") or ""),
-                        url=str(metadata.get("url") or ""),
-                    ),
+                self._current_track = _make_track(
+                    active.owner, metadata, playing
                 )
                 self._on_track(self._current_track)
             else:
@@ -697,6 +757,22 @@ class MprisWatcher:
         if self._destroyed or not self._started:
             return GLib.SOURCE_REMOVE
 
+        for player in list(self._players.values()):
+            if player.proxy is None:
+                continue
+            playing = player.is_playing()
+            if playing:
+                self._poll_position(player)
+            if self._on_player_position is not None:
+                try:
+                    self._on_player_position(
+                        player.owner,
+                        max(0.0, player.estimated_position() / 1_000_000.0),
+                        playing,
+                    )
+                except Exception:
+                    pass
+
         active = self._active
         if active is not None and active.proxy is not None:
             if active.is_playing():
@@ -711,9 +787,9 @@ class MprisWatcher:
         if player.position_pending or player.proxy is None:
             return
         now = time.monotonic()
-        if now - self._last_poll < 1.0:
+        if now - player.last_poll < 1.0:
             return
-        self._last_poll = now
+        player.last_poll = now
         player.position_pending = True
         token = player.position_token
         try:

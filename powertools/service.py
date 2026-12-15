@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -19,6 +20,7 @@ from .capture import ClipboardPoller
 from .color import ColorPicker
 from .dbusutil import session_bus
 from .discord import DiscordPresence, build_activity, valid_app_id
+from .discord_consent import DiscordConsent
 from .mpris import MprisWatcher
 from .sources import (
     APP_PRESETS,
@@ -36,6 +38,21 @@ from .ui_settings import SettingsWindow
 CAPTURE_EXTENSION = "extension"
 CAPTURE_POLL = "poll"
 CAPTURE_NONE = "none"
+
+DISCORD_BUS_XML = """
+<node>
+  <interface name="io.github.powertools.App.Discord">
+    <method name="GetDiscordState">
+      <arg type="s" direction="out" name="state"/>
+    </method>
+    <method name="SelectDiscord">
+      <arg type="s" direction="in" name="owner"/>
+      <arg type="s" direction="in" name="track_key"/>
+      <arg type="b" direction="out" name="ok"/>
+    </method>
+  </interface>
+</node>
+"""
 
 
 def _is_video(track) -> bool:
@@ -90,6 +107,12 @@ class PowerToolsApp(Gtk.Application):
         self._discord_show_paused = False
         self._discord_show_album_art = True
         self._discord_status = "Nonaktif"
+        self._discord_online = False
+        self._discord_consent = DiscordConsent(
+            eligible=self._discord_candidate_eligible
+        )
+        self._discord_dbus_connection: Gio.DBusConnection | None = None
+        self._discord_dbus_id = 0
         self._apps_loading = False
         self._holding = False
         self._shutting_down = False
@@ -128,9 +151,11 @@ class PowerToolsApp(Gtk.Application):
             self._start_discord()
 
         self._watch_config()
+        self._register_discord_bus()
 
     def do_shutdown(self) -> None:
         self._shutting_down = True
+        self._unregister_discord_bus()
         if self._poller is not None:
             self._poller.stop()
         self._stop_lyrics()
@@ -465,7 +490,12 @@ class PowerToolsApp(Gtk.Application):
         """Satu pemantau MPRIS dipakai bersama oleh lirik dan Discord."""
         if self._mpris is not None:
             return
-        self._mpris = MprisWatcher(self._on_media_track, self._on_media_position)
+        self._mpris = MprisWatcher(
+            self._on_media_track,
+            self._on_media_position,
+            on_players=self._on_media_players,
+            on_player_position=self._on_media_player_position,
+        )
         self._mpris.start()
 
     def _stop_watcher(self) -> None:
@@ -549,18 +579,25 @@ class PowerToolsApp(Gtk.Application):
 
     def _on_media_track(self, track) -> None:
         self._on_lyrics_track(track)
-        if self._discord is None and self._discord_active():
-            # Application ID bisa berasal dari pemetaan sumber, jadi sesi
-            # Discord baru bisa dimulai saat lagu pertama terdeteksi.
-            self._start_discord()
-            if self._discord_track is track:
-                # _start_discord sudah mengirim activity lagu ini.
-                return
-        self._on_discord_track(track)
 
     def _on_media_position(self, seconds: float, playing: bool) -> None:
         self._on_lyrics_position(seconds, playing)
-        self._on_discord_position(seconds, playing)
+
+    def _on_media_players(self, tracks) -> None:
+        """Snapshot semua pemutar MPRIS untuk opt-in Listening to Discord."""
+        self._discord_handle_tracks(tracks)
+
+    def _on_media_player_position(
+        self, owner: str, seconds: float, playing: bool
+    ) -> None:
+        selected = self._discord_consent.selected
+        if selected is None or selected.get("owner") != owner:
+            return
+        if self._discord is None:
+            return
+        self._discord_position = max(0.0, float(seconds or 0))
+        self._discord_playing = bool(playing)
+        self._discord_sync()
 
     def _on_lyrics_track(self, track) -> None:
         if track is not None and _is_video(track):
@@ -600,40 +637,56 @@ class PowerToolsApp(Gtk.Application):
     def discord_status(self) -> str:
         return self._discord_status
 
+    def _discord_probe_app_id(self) -> str:
+        """Application ID untuk mengecek koneksi Discord sebelum ada pilihan."""
+        app_id = self._discord_app_id_for(None)
+        if app_id:
+            return app_id
+        for preset in APP_PRESETS:
+            value = str(preset.get("app_id") or "")
+            if valid_app_id(value):
+                return value
+        return ""
+
+    def _discord_candidate_eligible(self, track) -> bool:
+        return bool(self._discord_app_id_for(track))
+
+    def _discord_is_connected(self) -> bool:
+        if self._discord is None:
+            return False
+        if self._discord_online:
+            return True
+        try:
+            return str(self._discord.status).startswith("Terhubung")
+        except Exception:
+            return False
+
+    def _ensure_discord_presence(self, track=None) -> bool:
+        """Buat sesi IPC Discord (tanpa mengirim activity) bila perlu."""
+        if not self.cfg.module_enabled("discord"):
+            return False
+        app_id = (
+            self._discord_app_id_for(track)
+            if track is not None
+            else self._discord_probe_app_id()
+        )
+        if not app_id:
+            return False
+        if self._discord is None:
+            self._discord = DiscordPresence(
+                app_id, on_status=self._on_discord_status
+            )
+            self._discord_identity = None
+            self._discord_sent_at = 0.0
+            self._discord_sent_position = 0.0
+            self._discord_online = False
+            self._discord.start()
+        return True
+
     def _start_discord(self) -> None:
-        """Siapkan Rich Presence kalau modul aktif dan ada Application ID."""
+        """Siapkan pemantau dan sesi IPC; status tetap kosong sampai dipilih."""
         if not self.cfg.module_enabled("discord"):
             self._stop_discord()
-            return
-
-        # Saat dipanggil dari _on_media_track, _discord_track belum tentu
-        # terisi; pemantau MPRIS sudah menyimpan lagu barunya.
-        track = self._discord_track
-        if track is None and self._mpris is not None:
-            track = self._mpris.current_track
-        app_id = self._discord_app_id_for(track)
-        if not app_id:
-            # Belum ada lagu (atau sumbernya belum jelas), tetapi preset per
-            # sumber tetap bisa dipakai begitu lagu pertama datang. Pemantau
-            # MPRIS harus jalan sekarang, kalau tidak tidak ada track yang
-            # pernah sampai ke Discord.
-            if self._discord_active():
-                self._ensure_watcher()
-            raw = str(self.cfg.get("discord.app_id", "") or "").strip()
-            self._stop_discord(keep_status=True)
-            if track is None:
-                self._set_discord_status("Menunggu media diputar")
-            elif not self._discord_use_builtin():
-                self._set_discord_status(
-                    "Sumber ini tidak punya preset dan cadangan dimatikan — "
-                    "pilih preset di Pengaturan → Discord Listening"
-                )
-            else:
-                self._set_discord_status(
-                    "Discord Application ID tidak valid"
-                    if raw
-                    else "Application ID preset tidak tersedia"
-                )
             return
 
         self._discord_show_paused = bool(
@@ -642,26 +695,52 @@ class PowerToolsApp(Gtk.Application):
         self._discord_show_album_art = bool(
             self.cfg.get("discord.show_album_art", True)
         )
+        if not self._discord_active():
+            raw = str(self.cfg.get("discord.app_id", "") or "").strip()
+            self._stop_discord(keep_status=True)
+            self._set_discord_status(
+                "Discord Application ID tidak valid"
+                if raw
+                else "Application ID preset tidak tersedia"
+            )
+            return
 
-        if self._discord is None:
-            self._ensure_watcher()
-            self._discord = DiscordPresence(
-                app_id, on_status=self._on_discord_status
-            )
-            self._discord_track = track
-            self._discord_position = 0.0
-            self._discord_playing = (
-                bool(self._discord_track.playing) if self._discord_track else False
-            )
-            self._discord_identity = None
-            self._discord_sent_at = 0.0
-            self._discord_sent_position = 0.0
-            self._discord.start()
+        self._ensure_watcher()
+        track = self._discord_track if self._discord_consent.selected else None
+        if not self._ensure_discord_presence(track):
+            self._stop_discord(keep_status=True)
+            self._set_discord_status("Application ID preset tidak tersedia")
+            return
+        if self._mpris is not None:
+            self._discord_handle_tracks(self._mpris.tracks())
         else:
-            # Application ID per sumber bisa berubah tanpa restart proses.
-            self._discord.set_app_id(app_id)
+            self._discord_sync(force=True)
 
-        self._discord_sync(force=True)
+    def _discord_handle_tracks(self, tracks) -> None:
+        """Proses snapshot MPRIS: kandidat baru, pilihan aktif, lalu kirim."""
+        if not self.cfg.module_enabled("discord"):
+            return
+        result = self._discord_consent.handle_tracks(tracks)
+        track = result.selected_track
+        if track is not None:
+            previous = self._discord_track
+            if previous is None or previous.key != track.key:
+                position = 0.0
+                if self._mpris is not None:
+                    position = self._mpris.position_for(track.owner)[0]
+                self._discord_position = max(0.0, position)
+            self._discord_track = track
+            self._discord_playing = bool(track.playing)
+        else:
+            self._discord_track = None
+            self._discord_playing = False
+            self._discord_position = 0.0
+
+        if self._discord is None and self._discord_active():
+            if not self._ensure_discord_presence(self._discord_track):
+                return
+        if self._discord is not None:
+            self._discord_sync(force=result.selection_cleared)
 
     def _stop_discord(self, keep_status: bool = False) -> None:
         if self._discord is not None:
@@ -677,6 +756,8 @@ class PowerToolsApp(Gtk.Application):
         self._discord_identity = None
         self._discord_sent_at = 0.0
         self._discord_sent_position = 0.0
+        self._discord_online = False
+        self._discord_consent.reset()
         if not keep_status:
             self._set_discord_status("Nonaktif")
         self._sync_watcher()
@@ -691,30 +772,141 @@ class PowerToolsApp(Gtk.Application):
         GLib.idle_add(self._apply_discord_status, status)
 
     def _apply_discord_status(self, status: str) -> bool:
+        self._discord_online = str(status or "").startswith("Terhubung")
         self._set_discord_status(status)
         return False
 
-    def _on_discord_track(self, track) -> None:
-        if self._discord is None:
-            return
-        previous = self._discord_track
-        if track is not None and (
-            previous is None or track.key != previous.key
-        ):
-            self._discord_position = 0.0
-        self._discord_track = track
-        self._discord_playing = bool(track.playing) if track is not None else False
-        self._discord_sync(force=True)
+    # ----------------------------------------------------- D-Bus dynamic island
+    def discord_state(self) -> dict:
+        """Status opt-in untuk opsi Listening to di dynamic island."""
+        state = self._discord_consent.state()
+        enabled = bool(self.cfg.module_enabled("discord"))
+        state.update(
+            {
+                "enabled": enabled,
+                "connected": bool(enabled and self._discord_is_connected()),
+                "status": self._discord_status,
+            }
+        )
+        return state
 
-    def _on_discord_position(self, seconds: float, playing: bool) -> None:
-        self._discord_position = max(0.0, float(seconds or 0))
-        self._discord_playing = bool(playing)
-        if self._discord is not None:
-            self._discord_sync()
+    def select_discord(self, owner: str, track_key: str = "") -> bool:
+        """Pengguna memilih opsi Listening to untuk satu pemutar/platform."""
+        if not self.cfg.module_enabled("discord"):
+            return False
+        candidate = self._discord_consent.find_candidate(owner, track_key)
+        if candidate is None:
+            return False
+        track = None
+        if self._mpris is not None:
+            for item in self._mpris.tracks():
+                if (
+                    item.owner == candidate["owner"]
+                    and item.source == candidate["source"]
+                ):
+                    track = item
+                    break
+        if track is None:
+            return False
+        chosen = self._discord_consent.select(owner, track_key)
+        if chosen is None:
+            return False
+        self._discord_track = track
+        self._discord_playing = bool(track.playing)
+        self._discord_position = (
+            self._mpris.position_for(track.owner)[0] if self._mpris else 0.0
+        )
+        if not self._ensure_discord_presence(track):
+            self._discord_consent.reset()
+            self._discord_track = None
+            self._discord_playing = False
+            self._discord_position = 0.0
+            self._discord_sync(force=True)
+            return False
+        self._discord_sync(force=True)
+        return True
+
+    def _register_discord_bus(self) -> None:
+        if self._discord_dbus_id:
+            return
+        try:
+            connection = self.get_dbus_connection()
+        except Exception:
+            connection = None
+        if connection is None:
+            connection = session_bus()
+        if connection is None:
+            return
+        try:
+            node = Gio.DBusNodeInfo.new_for_xml(DISCORD_BUS_XML)
+            interface = node.lookup_interface(config.DISCORD_BUS_IFACE)
+            self._discord_dbus_id = connection.register_object(
+                config.DISCORD_BUS_PATH,
+                interface,
+                self._on_discord_bus_call,
+                None,
+                None,
+            )
+            self._discord_dbus_connection = connection
+        except Exception:
+            self._discord_dbus_connection = None
+            self._discord_dbus_id = 0
+
+    def _unregister_discord_bus(self) -> None:
+        connection = self._discord_dbus_connection
+        object_id = self._discord_dbus_id
+        self._discord_dbus_connection = None
+        self._discord_dbus_id = 0
+        if connection is None or not object_id:
+            return
+        try:
+            connection.unregister_object(object_id)
+        except Exception:
+            pass
+
+    def _on_discord_bus_call(
+        self,
+        _connection,
+        _sender,
+        _object_path,
+        _interface_name,
+        method_name,
+        parameters,
+        invocation,
+    ) -> None:
+        try:
+            if method_name == "GetDiscordState":
+                payload = json.dumps(self.discord_state(), ensure_ascii=False)
+                invocation.return_value(GLib.Variant("(s)", (payload,)))
+            elif method_name == "SelectDiscord":
+                owner, track_key = parameters.unpack()
+                ok = self.select_discord(str(owner or ""), str(track_key or ""))
+                invocation.return_value(GLib.Variant("(b)", (bool(ok),)))
+            else:
+                invocation.return_dbus_error(
+                    config.DISCORD_BUS_IFACE,
+                    f"metode tidak dikenal: {method_name}",
+                )
+        except Exception as exc:
+            try:
+                invocation.return_dbus_error(
+                    f"{config.DISCORD_BUS_IFACE}.Error", str(exc)
+                )
+            except Exception:
+                pass
 
     def _discord_sync(self, force: bool = False) -> None:
-        """Kirim activity hanya saat lagu/status berubah atau setelah seek."""
+        """Kirim activity hanya setelah pengguna memilih opsi Listening to."""
         if self._discord is None:
+            return
+
+        # Wajib opt-in: tanpa pilihan pengguna tidak ada activity yang dikirim.
+        if self._discord_consent.selected is None or self._discord_track is None:
+            if self._discord_identity is not None:
+                self._discord_identity = None
+                self._discord_sent_at = 0.0
+                self._discord_sent_position = 0.0
+                self._discord.clear()
             return
 
         track = self._discord_track
@@ -740,7 +932,7 @@ class PowerToolsApp(Gtk.Application):
             self._discord.set_app_id(desired_app)
             self._discord_identity = None
 
-        if track is None or (not playing and not show_paused):
+        if not playing and not show_paused:
             if self._discord_identity is not None:
                 self._discord_identity = None
                 self._discord_sent_at = 0.0

@@ -2,7 +2,8 @@
 
 Yang dijaga di sini adalah regresi yang membuat Discord berhenti mengirim
 activity sama sekali: pemantau MPRIS tidak pernah dinyalakan kalau service
-mengira tidak ada Application ID yang bisa dipakai.
+mengira tidak ada Application ID yang bisa dipakai. Sejak ada opt-in wajib,
+activity juga tidak boleh terkirim sebelum pengguna memilih opsi di island.
 """
 
 from __future__ import annotations
@@ -15,7 +16,9 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 try:
+    from powertools.discord_consent import DiscordConsent
     from powertools.service import PowerToolsApp
+    from powertools.sources import BUILTIN_APP_IDS
 
     SERVICE_READY = True
 except Exception:  # pragma: no cover - lingkungan tanpa GTK
@@ -70,9 +73,13 @@ class _SyncCfg:
         }
         return data.get(key, default)
 
+    def module_enabled(self, _name):
+        return True
+
 class _Recorder:
     def __init__(self, app_id: str) -> None:
         self.app_id = app_id
+        self.status = "Terhubung ke Discord"
         self.updates = []
         self.cleared = 0
 
@@ -97,9 +104,13 @@ class _FakeSync:
     _discord_sent_position = 0.0
     _discord_position = 0.0
 
-    def __init__(self, app_id: str = "") -> None:
+    def __init__(self, app_id: str = "", selected: bool = True) -> None:
         self.app_id = app_id
         self._discord = _Recorder(app_id)
+        self._discord_consent = SimpleNamespace(
+            selected={"id": "x", "owner": "org.mpris.test", "source": "x"}
+            if selected else None
+        )
 
     def _discord_app_id_for(self, track):
         return self.app_id
@@ -116,11 +127,20 @@ def _track(source: str, title: str = "Judul lagu", playing: bool = True):
         art_url="",
         source=source,
         playing=playing,
+        owner=f"org.mpris.MediaPlayer2.{source}",
     )
 
 @unittest.skipUnless(SERVICE_READY, "GTK 4 tidak tersedia")
 class DiscordSyncTests(unittest.TestCase):
     """Activity yang benar-benar dikirim ke DiscordPresence."""
+
+    def test_tanpa_opt_in_tidak_dikirim(self):
+        app = _FakeSync("1574690633262567494", selected=False)
+        app._discord_track = _track("spotify")
+        app._discord_playing = True
+        app._discord_sync(force=True)
+
+        self.assertEqual(app._discord.updates, [])
 
     def test_youtube_dikirim_sebagai_watching(self):
         app = _FakeSync("1574695288088559706")
@@ -156,6 +176,127 @@ class DiscordSyncTests(unittest.TestCase):
         app._discord_sync(force=True)
 
         self.assertEqual(app._discord.updates, [])
+
+
+class _FakeWatcher:
+    def __init__(self, tracks=()):
+        self._tracks = list(tracks)
+
+    def tracks(self):
+        return list(self._tracks)
+
+    def position_for(self, _owner):
+        return 12.0, True
+
+
+class _ServiceFake:
+    """PowerToolsApp tanpa GTK: alur consent + sync Discord."""
+
+    cfg = _SyncCfg()
+    _discord = None
+    _discord_track = None
+    _discord_playing = False
+    _discord_identity = None
+    _discord_sent_at = 0.0
+    _discord_sent_position = 0.0
+    _discord_position = 0.0
+    _discord_online = True
+    _discord_status = "Terhubung ke Discord"
+
+    def __init__(self):
+        self._discord = _Recorder(BUILTIN_APP_IDS["spotify"])
+        self._mpris = _FakeWatcher()
+        self._discord_consent = DiscordConsent(
+            eligible=self._discord_candidate_eligible
+        )
+
+    def _discord_app_id_for(self, track):
+        source = str(getattr(track, "source", "") or "")
+        if source in ("spotify", "youtube"):
+            return BUILTIN_APP_IDS[source]
+        return BUILTIN_APP_IDS["default"]
+
+    def _discord_candidate_eligible(self, track):
+        return bool(self._discord_app_id_for(track))
+
+    def _ensure_discord_presence(self, _track=None):
+        return True
+
+    _discord_handle_tracks = PowerToolsApp._discord_handle_tracks
+    _discord_sync = PowerToolsApp._discord_sync
+    _discord_is_connected = PowerToolsApp._discord_is_connected
+    discord_state = PowerToolsApp.discord_state
+    select_discord = PowerToolsApp.select_discord
+
+
+@unittest.skipUnless(SERVICE_READY, "GTK 4 tidak tersedia")
+class DiscordOptInFlowTests(unittest.TestCase):
+    def test_media_putar_tidak_langsung_mengirim(self):
+        app = _ServiceFake()
+        tracks = [_track("spotify")]
+        app._mpris._tracks = tracks
+        app._discord_handle_tracks(tracks)
+        state = app.discord_state()
+
+        self.assertTrue(state["enabled"])
+        self.assertTrue(state["connected"])
+        self.assertEqual(len(state["candidates"]), 1)
+        self.assertIsNone(state["selected"])
+        self.assertEqual(app._discord.updates, [])
+
+    def test_pilih_kandidat_mengirim_activity(self):
+        app = _ServiceFake()
+        tracks = [_track("spotify")]
+        app._mpris._tracks = tracks
+        app._discord_handle_tracks(tracks)
+
+        self.assertTrue(app.select_discord(
+            "org.mpris.MediaPlayer2.spotify", "spotify:1"))
+        state = app.discord_state()
+        self.assertEqual(state["selected"]["source"], "spotify")
+        self.assertEqual(state["candidates"], [])
+        self.assertEqual(len(app._discord.updates), 1)
+        self.assertEqual(app._discord.updates[-1]["type"], 2)
+
+    def test_platform_baru_diabaikan_tetap_di_pemutar_lama(self):
+        app = _ServiceFake()
+        spotify = _track("spotify")
+        youtube = _track("youtube", "Video")
+        app._mpris._tracks = [spotify]
+        app._discord_handle_tracks([spotify])
+        self.assertTrue(app.select_discord(spotify.owner, spotify.key))
+
+        app._mpris._tracks = [spotify, youtube]
+        app._discord_handle_tracks([spotify, youtube])
+        state = app.discord_state()
+        self.assertEqual(state["selected"]["source"], "spotify")
+        self.assertEqual(len(state["candidates"]), 1)
+        self.assertEqual(state["candidates"][0]["source"], "youtube")
+        self.assertEqual(app._discord.updates[-1]["details"], "Judul lagu")
+
+    def test_pilih_platform_baru_mengoverride(self):
+        app = _ServiceFake()
+        spotify = _track("spotify")
+        youtube = _track("youtube", "Video")
+        app._mpris._tracks = [spotify]
+        app._discord_handle_tracks([spotify])
+        self.assertTrue(app.select_discord(spotify.owner, spotify.key))
+
+        app._mpris._tracks = [spotify, youtube]
+        app._discord_handle_tracks([spotify, youtube])
+        self.assertTrue(app.select_discord(youtube.owner, youtube.key))
+        state = app.discord_state()
+        self.assertEqual(state["selected"]["source"], "youtube")
+        self.assertEqual(app._discord.updates[-1]["type"], 3)
+        self.assertEqual(app._discord.updates[-1]["details"], "Video")
+        self.assertEqual(app._discord.app_id, BUILTIN_APP_IDS["youtube"])
+
+    def test_modul_mati_state_tidak_connected(self):
+        app = _ServiceFake()
+        app.cfg = _Cfg(False)
+        state = app.discord_state()
+        self.assertFalse(state["enabled"])
+        self.assertFalse(state["connected"])
 
 
 if __name__ == "__main__":

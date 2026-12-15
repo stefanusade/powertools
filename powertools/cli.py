@@ -369,6 +369,10 @@ def _doctor() -> int:
             "Discord          : aktif "
             f"(socket {'ditemukan' if found else 'belum ada'})"
         )
+        print(
+            "Discord opt-in   : wajib lewat opsi Listening to di dynamic "
+            "island (opsi 2 menit)"
+        )
         if valid_map:
             pairs = []
             for key, value in sorted(valid_map.items()):
