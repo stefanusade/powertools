@@ -42,6 +42,19 @@ equal('kandidat kedaluwarsa disembunyikan',
     discordOptionFor(base, 'org.mpris.MediaPlayer2.spotify',
         now + 120_001).visible, false);
 
+const unseen = {
+    ...base,
+    candidates: [{
+        owner: 'org.mpris.MediaPlayer2.spotify',
+        source: 'spotify',
+        key: 'k1',
+        expiresAt: 0,
+    }],
+};
+equal('kandidat belum terlihat tetap tersedia',
+    discordOptionFor(unseen, 'org.mpris.MediaPlayer2.spotify',
+        now + 999_999).visible, true);
+
 equal('pemutar lain tidak melihat kandidat',
     discordOptionFor(base, 'org.mpris.MediaPlayer2.brave', now).visible, false);
 

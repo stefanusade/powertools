@@ -42,6 +42,8 @@ class Track:
     art_url: str = ""
     # Kunci sumber yang sudah dinormalkan, mis. "spotify", "vlc", "brave".
     source: str = ""
+    # PlaybackStatus MPRIS mentah: Playing/Paused/Stopped.
+    status: str = ""
 
 
 @dataclass(slots=True)
@@ -222,7 +224,9 @@ def _track_key(metadata: dict | None) -> str:
     )
 
 
-def _make_track(owner: str, metadata: dict, playing: bool) -> Track:
+def _make_track(
+    owner: str, metadata: dict, playing: bool, status: str = ""
+) -> Track:
     title = str(metadata.get("title") or "")
     album = str(metadata.get("album") or "")
     return Track(
@@ -241,6 +245,7 @@ def _make_track(owner: str, metadata: dict, playing: bool) -> Track:
             album,
             url=str(metadata.get("url") or ""),
         ),
+        status=status,
     )
 
 
@@ -561,12 +566,14 @@ class MprisWatcher:
             metadata = player.metadata()
             if metadata is None:
                 continue
+            status = player.playback_status()
             tracks[player.owner] = _make_track(
-                player.owner, metadata, player.is_playing()
+                player.owner, metadata, status == "Playing", status
             )
         self._tracks_by_owner = tracks
         signature = "\n".join(
-            f"{owner}\x1f{track.key}\x1f{int(track.playing)}\x1f{track.source}"
+            f"{owner}\x1f{track.key}\x1f{int(track.playing)}"
+            f"\x1f{track.status}\x1f{track.source}"
             for owner, track in sorted(tracks.items())
         )
         if signature == self._tracks_sig:
@@ -601,7 +608,7 @@ class MprisWatcher:
             self._current_key = identity
             if metadata is not None:
                 self._current_track = _make_track(
-                    active.owner, metadata, playing
+                    active.owner, metadata, playing, active.playback_status()
                 )
                 self._on_track(self._current_track)
             else:

@@ -282,6 +282,7 @@ export class MediaIsland {
         //: Status opt-in Listening to Discord dari service Python.
         this._discordState = null;
         this._discordCandidate = null;
+        this._discordSeenId = '';
         this._discordFetchPending = false;
         this._discordFetchAgain = false;
         this._discordLastFetch = 0;
@@ -1089,8 +1090,21 @@ export class MediaIsland {
 
         this._discordCandidate = candidate;
         this._discordRow.visible = show;
-        if (!show)
+        if (!show) {
+            this._discordSeenId = '';
             return;
+        }
+
+        if (candidate && !active && player?.owner) {
+            const markId = `${candidate.owner}\u0001${candidate.source ?? ''}` +
+                `\u0001${candidate.key ?? ''}`;
+            if (this._discordSeenId !== markId) {
+                this._discordSeenId = markId;
+                this._markDiscordSeen(player.owner, String(candidate.key ?? ''));
+            }
+        } else {
+            this._discordSeenId = '';
+        }
 
         this._discordButton.reactive = !active;
         if (active)
@@ -1100,6 +1114,34 @@ export class MediaIsland {
         this._discordLabel.text = active
             ? 'Listening to Discord ✓'
             : 'Listening to Discord';
+    }
+
+    _markDiscordSeen(owner, trackKey) {
+        if (!Gio.DBus.session)
+            return;
+        try {
+            Gio.DBus.session.call(
+                APP_ID,
+                DISCORD_PATH,
+                DISCORD_IFACE,
+                'MarkDiscordSeen',
+                new GLib.Variant('(ss)', [owner, trackKey]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                800,
+                null,
+                (bus, result) => {
+                    try {
+                        bus.call_finish(result);
+                    } catch (e) {
+                        debug('MarkDiscordSeen gagal:', e.message);
+                        return;
+                    }
+                    this._fetchDiscordState(true);
+                });
+        } catch (e) {
+            debug('MarkDiscordSeen gagal:', e.message);
+        }
     }
 
     _selectDiscord() {

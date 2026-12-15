@@ -50,6 +50,11 @@ DISCORD_BUS_XML = """
       <arg type="s" direction="in" name="track_key"/>
       <arg type="b" direction="out" name="ok"/>
     </method>
+    <method name="MarkDiscordSeen">
+      <arg type="s" direction="in" name="owner"/>
+      <arg type="s" direction="in" name="track_key"/>
+      <arg type="b" direction="out" name="ok"/>
+    </method>
   </interface>
 </node>
 """
@@ -790,6 +795,12 @@ class PowerToolsApp(Gtk.Application):
         )
         return state
 
+    def mark_discord_seen(self, owner: str, track_key: str = "") -> bool:
+        """Opsi Listening to mulai ditampilkan; hitung mundur 2 menit dimulai."""
+        if not self.cfg.module_enabled("discord"):
+            return False
+        return self._discord_consent.mark_seen(owner, track_key)
+
     def select_discord(self, owner: str, track_key: str = "") -> bool:
         """Pengguna memilih opsi Listening to untuk satu pemutar/platform."""
         if not self.cfg.module_enabled("discord"):
@@ -881,6 +892,12 @@ class PowerToolsApp(Gtk.Application):
             elif method_name == "SelectDiscord":
                 owner, track_key = parameters.unpack()
                 ok = self.select_discord(str(owner or ""), str(track_key or ""))
+                invocation.return_value(GLib.Variant("(b)", (bool(ok),)))
+            elif method_name == "MarkDiscordSeen":
+                owner, track_key = parameters.unpack()
+                ok = self.mark_discord_seen(
+                    str(owner or ""), str(track_key or "")
+                )
                 invocation.return_value(GLib.Variant("(b)", (bool(ok),)))
             else:
                 invocation.return_dbus_error(

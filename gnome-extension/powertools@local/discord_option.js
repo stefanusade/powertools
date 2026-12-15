@@ -18,9 +18,14 @@ export function discordOptionFor(state, owner, now = Date.now()) {
     const candidates = Array.isArray(state.candidates)
         ? state.candidates
         : [];
-    const candidate = candidates.find(item =>
-        item && item.owner === owner &&
-        Number(item.expiresAt ?? 0) > now) ?? null;
+    const candidate = candidates.find(item => {
+        if (!item || item.owner !== owner)
+            return false;
+        const expiresAt = Number(item.expiresAt ?? 0);
+        // expiresAt = 0 berarti opsi sudah tersedia tetapi belum pernah
+        // ditampilkan; hitung mundur 2 menit baru dimulai setelah terlihat.
+        return expiresAt <= 0 || expiresAt > now;
+    }) ?? null;
     if (candidate)
         return {visible: true, active: false, candidate};
 

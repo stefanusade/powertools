@@ -160,11 +160,12 @@ memantau pemutar MPRIS dan memeriksa apakah Discord desktop aktif. Saat media
 mulai diputar, dynamic island menampilkan opsi **Listening to Discord** pada
 tab pemutar tersebut. Status baru dikirim setelah opsi diklik.
 
-Opsi tetap tersedia selama **2 menit** jika diabaikan. Jika pemutar atau
-platform lain mulai memutar, opsi muncul lagi untuk pemutar baru itu: bila
-diabaikan, status Discord tetap mengikuti pilihan sebelumnya; bila dipilih,
-status langsung beralih ke media baru. Pergantian lagu di pemutar yang sama
-tidak memunculkan opsi baru. Spotify, YouTube, Netflix, dan YouTube Music
+Opsi tetap tersedia selama **2 menit** sejak pertama kali tampil di island
+jika diabaikan. Jika pemutar atau platform lain mulai memutar, opsi muncul
+lagi untuk pemutar baru itu: bila diabaikan, status Discord tetap mengikuti
+pilihan sebelumnya; bila dipilih, status langsung beralih ke media baru.
+Pergantian lagu di pemutar yang sama tidak memunculkan opsi baru. Spotify,
+YouTube, Netflix, dan YouTube Music
 memakai preset masing-masing; sumber lain memakai preset **PowerTools (umum)**.
 
 Application ID **tidak perlu diketik**. Semua ID sudah paten dan disediakan

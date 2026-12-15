@@ -582,7 +582,8 @@ class SettingsWindow(Gtk.ApplicationWindow):
             label="Listening to/Watching tidak dikirim otomatis. Saat media "
                   "mulai diputar dan Discord aktif, dynamic island menampilkan "
                   "opsi \"Listening to Discord\". Opsi itu tetap tersedia "
-                  "selama 2 menit bila diabaikan. Saat pemutar atau platform "
+                  "selama 2 menit sejak tampil bila diabaikan. Saat pemutar "
+                  "atau platform "
                   "lain mulai memutar, opsi muncul lagi; jika diabaikan status "
                   "Discord tetap mengikuti pilihan sebelumnya, jika dipilih "
                   "status langsung beralih ke media baru.",

@@ -84,16 +84,17 @@ class DiscordConsent:
         for key in [
             key
             for key, value in self.candidates.items()
-            if value["expires_at"] <= now
+            if value["expires_at"] is not None and value["expires_at"] <= now
         ]:
             self.candidates.pop(key, None)
 
     def _create_candidate(self, track: object) -> None:
         entry = _entry(track)
-        expires_at = self._clock() + self.ttl
-        expires_ms = int((self._wall() + self.ttl) * 1000)
-        entry["expires_at"] = expires_at
-        entry["expires_ms"] = expires_ms
+        # Hitung mundur 2 menit baru dimulai setelah opsi benar-benar tampil
+        # di dynamic island (mark_seen), supaya tidak kedaluwarsa diam-diam
+        # saat ekstensi belum sempat menampilkannya.
+        entry["expires_at"] = None
+        entry["expires_ms"] = 0
         self.candidates[entry["id"]] = entry
 
     def handle_tracks(self, tracks: object) -> ConsentResult:
@@ -121,7 +122,17 @@ class DiscordConsent:
 
         selected_id = self.selected["id"] if self.selected else None
         for tid, track in by_id.items():
-            if not bool(getattr(track, "playing", False)):
+            status = str(getattr(track, "status", "") or "")
+            playing = bool(getattr(track, "playing", False))
+
+            # Pemutar yang benar-benar berhenti (bukan sekadar dijeda) memulai
+            # sesi baru saat memutar lagi, jadi opsi boleh ditawarkan kembali.
+            if tid != selected_id and status == "Stopped":
+                self._known.discard(tid)
+                self.candidates.pop(tid, None)
+                continue
+
+            if not playing:
                 continue
 
             if tid == selected_id:
@@ -171,6 +182,27 @@ class DiscordConsent:
             if exact:
                 matches = exact
         return dict(matches[0])
+
+    def mark_seen(
+        self, owner: object, track_key: object = ""
+    ) -> bool:
+        """Mulai hitung mundur 2 menit saat opsi pertama kali tampil."""
+        self._prune()
+        owner_text = str(owner or "")
+        key_text = str(track_key or "")
+        matches = [
+            candidate
+            for candidate in self.candidates.values()
+            if candidate["owner"] == owner_text
+            and (not key_text or candidate["key"] == key_text)
+        ]
+        if not matches:
+            return False
+        candidate = matches[0]
+        if candidate["expires_at"] is None:
+            candidate["expires_at"] = self._clock() + self.ttl
+            candidate["expires_ms"] = int((self._wall() + self.ttl) * 1000)
+        return True
 
     def select(
         self, owner: object, track_key: object = ""
