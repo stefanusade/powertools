@@ -20,12 +20,15 @@ from .capture import ClipboardPoller
 from .color import ColorPicker
 from .dbusutil import session_bus
 from .discord import DiscordPresence, build_activity, valid_app_id
+from .discord_art import DEFAULT_ENDPOINT as DEFAULT_ART_ENDPOINT
+from .discord_art import upload_art_url
 from .discord_consent import DiscordConsent
 from .mpris import MprisWatcher
 from .sources import (
     APP_PRESETS,
     WATCHING_SOURCES,
     activity_type_for,
+    play_button_for,
     resolve_app_id,
 )
 from .store import ClipStore
@@ -118,6 +121,9 @@ class PowerToolsApp(Gtk.Application):
         )
         self._discord_dbus_connection: Gio.DBusConnection | None = None
         self._discord_dbus_id = 0
+        self._art_upload_cache: dict[str, str] = {}
+        self._art_upload_pending: set[str] = set()
+        self._art_upload_failed: dict[str, float] = {}
         self._apps_loading = False
         self._holding = False
         self._shutting_down = False
@@ -718,8 +724,7 @@ class PowerToolsApp(Gtk.Application):
             return
         if self._mpris is not None:
             self._discord_handle_tracks(self._mpris.tracks())
-        else:
-            self._discord_sync(force=True)
+        self._discord_sync(force=True)
 
     def _discord_handle_tracks(self, tracks) -> None:
         """Proses snapshot MPRIS: kandidat baru, pilihan aktif, lalu kirim."""
@@ -912,6 +917,59 @@ class PowerToolsApp(Gtk.Application):
             except Exception:
                 pass
 
+    def _discord_resolve_art_url(self, track) -> str:
+        """URL gambar yang bisa dibaca Discord; unggah lokal bila diizinkan."""
+        art_url = str(getattr(track, "art_url", "") or "").strip()
+        if not art_url or art_url.startswith(("http://", "https://")):
+            return art_url
+        if not bool(self.cfg.get("discord.upload_local_art", False)):
+            return art_url
+        cached = self._art_upload_cache.get(art_url)
+        if cached:
+            return cached
+        now = time.monotonic()
+        failed_at = self._art_upload_failed.get(art_url)
+        if failed_at is not None and now - failed_at < 300.0:
+            return art_url
+        if art_url not in self._art_upload_pending:
+            self._art_upload_pending.add(art_url)
+            endpoint = str(
+                self.cfg.get("discord.art_upload_endpoint", "")
+                or DEFAULT_ART_ENDPOINT
+            )
+
+            def worker(url: str = art_url, target: str = endpoint) -> None:
+                public_url = ""
+                try:
+                    public_url = upload_art_url(url, endpoint=target)
+                except Exception:
+                    public_url = ""
+                GLib.idle_add(
+                    self._on_discord_art_uploaded, url, public_url
+                )
+
+            threading.Thread(
+                target=worker, name="powertools-art-upload", daemon=True
+            ).start()
+        return art_url
+
+    def _on_discord_art_uploaded(self, art_url: str, public_url: str) -> bool:
+        self._art_upload_pending.discard(art_url)
+        if public_url:
+            self._art_upload_cache[art_url] = public_url
+            self._art_upload_failed.pop(art_url, None)
+            track = self._discord_track
+            if (
+                self._discord is not None
+                and self._discord_consent.selected is not None
+                and track is not None
+                and str(getattr(track, "art_url", "") or "").strip() == art_url
+            ):
+                self._discord_sync(force=True)
+        else:
+            self._art_upload_failed[art_url] = time.monotonic()
+        return False
+
     def _discord_sync(self, force: bool = False) -> None:
         """Kirim activity hanya setelah pengguna memilih opsi Listening to."""
         if self._discord is None:
@@ -930,6 +988,7 @@ class PowerToolsApp(Gtk.Application):
         playing = bool(self._discord_playing)
         show_paused = bool(self.cfg.get("discord.show_paused", False))
         show_art = bool(self.cfg.get("discord.show_album_art", True))
+        show_button = bool(self.cfg.get("discord.show_play_button", True))
         fallback_asset = str(self.cfg.get("discord.fallback_asset", "") or "")
 
         # Berganti sumber (mis. Spotify → VLC) bisa berarti berganti
@@ -975,17 +1034,30 @@ class PowerToolsApp(Gtk.Application):
             if abs(self._discord_position - expected) < 2.0:
                 return
 
+        buttons = None
+        if show_button:
+            button = play_button_for(
+                source,
+                track.title,
+                track.artist,
+                getattr(track, "url", ""),
+            )
+            buttons = [button] if button else None
+        art_url = (
+            self._discord_resolve_art_url(track) if show_art else track.art_url
+        )
         activity = build_activity(
             title=track.title,
             artist=track.artist,
             album=track.album,
             length_us=track.length_us,
-            art_url=track.art_url,
+            art_url=art_url,
             position=self._discord_position,
             playing=playing,
             show_paused=show_paused,
             show_album_art=show_art,
             fallback_asset=fallback_asset,
+            buttons=buttons,
             activity_type=activity_type,
         )
         if activity is None:

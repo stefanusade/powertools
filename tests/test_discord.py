@@ -175,6 +175,45 @@ class ActivityTests(unittest.TestCase):
         )
         self.assertNotIn("assets", activity)
 
+    def test_tombol_play_ikut_dikirim(self):
+        activity = build_activity(
+            title="Lagu",
+            playing=True,
+            buttons=[{
+                "label": "Putar di YouTube Music",
+                "url": "https://music.youtube.com/search?q=Lagu",
+            }],
+        )
+        self.assertEqual(activity["buttons"], [{
+            "label": "Putar di YouTube Music",
+            "url": "https://music.youtube.com/search?q=Lagu",
+        }])
+
+    def test_tombol_tidak_valid_dibuang(self):
+        activity = build_activity(
+            title="Lagu",
+            playing=True,
+            buttons=[
+                {"label": "", "url": "https://example.test"},
+                {"label": "X", "url": "javascript:alert(1)"},
+                {"label": "Y", "url": "https://example.test/" + "a" * 600},
+            ],
+        )
+        self.assertNotIn("buttons", activity)
+
+    def test_maksimal_dua_tombol_dan_label_dipotong(self):
+        activity = build_activity(
+            title="Lagu",
+            playing=True,
+            buttons=[
+                {"label": "A" * 100, "url": "https://example.test/1"},
+                {"label": "B", "url": "https://example.test/2"},
+                {"label": "C", "url": "https://example.test/3"},
+            ],
+        )
+        self.assertEqual(len(activity["buttons"]), 2)
+        self.assertLessEqual(len(activity["buttons"][0]["label"]), 32)
+
     def test_teks_dipotong_ke_batas_discord(self):
         activity = build_activity(title="x" * 500, artist="y" * 500, playing=True)
         self.assertLessEqual(len(activity["details"]), 128)

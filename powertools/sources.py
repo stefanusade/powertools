@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from typing import Mapping
+from urllib.parse import quote_plus
 
 from .discord import (
     ACTIVITY_TYPE_LISTENING,
@@ -191,6 +192,45 @@ def source_label(source: str) -> str:
     if key in SOURCE_LABELS:
         return SOURCE_LABELS[key]
     return key.replace("-", " ").replace("_", " ").title() or "Tidak dikenal"
+
+
+# Tombol action Discord per sumber. Label mengikuti bahasa UI; URL memakai
+# xesam:url kalau pemutar menyediakannya, kalau tidak jatuh ke pencarian.
+PLAY_BUTTONS: dict[str, tuple[str, str]] = {
+    "spotify": ("Putar di Spotify", "https://open.spotify.com/search/{query}"),
+    "youtube-music": (
+        "Putar di YouTube Music",
+        "https://music.youtube.com/search?q={query}",
+    ),
+    "youtube": ("Tonton di YouTube", "https://www.youtube.com/results?search_query={query}"),
+}
+
+
+def play_button_for(
+    source: object,
+    title: object = "",
+    artist: object = "",
+    url: object = "",
+) -> dict[str, str] | None:
+    """Tombol "Putar di ..." untuk activity Discord, kalau sumbernya dikenali."""
+    key = str(source or "").strip().lower()
+    spec = PLAY_BUTTONS.get(key)
+    if spec is None:
+        return None
+    label, template = spec
+    clean_url = str(url or "").strip()
+    if clean_url.startswith(("http://", "https://")) and len(clean_url) <= 512:
+        return {"label": label, "url": clean_url}
+    parts = [str(title or "").strip(), str(artist or "").strip()]
+    query = " ".join(part for part in parts if part)
+    if not query:
+        return None
+    # Batasi panjang query supaya URL tetap di bawah batas 512 karakter.
+    query = query[:180].strip()
+    target = template.format(query=quote_plus(query))
+    if len(target) > 512:
+        return None
+    return {"label": label, "url": target}
 
 
 def preset_for_app_id(app_id: object) -> dict[str, str] | None:

@@ -44,6 +44,8 @@ class Track:
     source: str = ""
     # PlaybackStatus MPRIS mentah: Playing/Paused/Stopped.
     status: str = ""
+    # URL media mentah dari xesam:url, kalau pemutar menyediakannya.
+    url: str = ""
 
 
 @dataclass(slots=True)
@@ -246,6 +248,7 @@ def _make_track(
             url=str(metadata.get("url") or ""),
         ),
         status=status,
+        url=str(metadata.get("url") or "").strip(),
     )
 
 

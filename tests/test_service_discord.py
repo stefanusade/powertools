@@ -115,6 +115,9 @@ class _FakeSync:
     def _discord_app_id_for(self, track):
         return self.app_id
 
+    def _discord_resolve_art_url(self, track):
+        return str(getattr(track, "art_url", "") or "")
+
     _discord_sync = PowerToolsApp._discord_sync
 
 def _track(source: str, title: str = "Judul lagu", playing: bool = True):
@@ -222,6 +225,9 @@ class _ServiceFake:
     def _ensure_discord_presence(self, _track=None):
         return True
 
+    def _discord_resolve_art_url(self, track):
+        return str(getattr(track, "art_url", "") or "")
+
     _discord_handle_tracks = PowerToolsApp._discord_handle_tracks
     _discord_sync = PowerToolsApp._discord_sync
     _discord_is_connected = PowerToolsApp._discord_is_connected
@@ -243,6 +249,19 @@ class DiscordOptInFlowTests(unittest.TestCase):
         self.assertEqual(len(state["candidates"]), 1)
         self.assertIsNone(state["selected"])
         self.assertEqual(app._discord.updates, [])
+
+    def test_activity_membawa_tombol_putar_youtube_music(self):
+        app = _ServiceFake()
+        track = _track("youtube", "Video")
+        track.source = "youtube-music"
+        app._mpris._tracks = [track]
+        app._discord_handle_tracks([track])
+        self.assertTrue(app.select_discord(track.owner, track.key))
+        buttons = app._discord.updates[-1].get("buttons")
+        self.assertEqual(len(buttons), 1)
+        self.assertEqual(buttons[0]["label"], "Putar di YouTube Music")
+        self.assertTrue(
+            buttons[0]["url"].startswith("https://music.youtube.com/search"))
 
     def test_pilih_kandidat_mengirim_activity(self):
         app = _ServiceFake()

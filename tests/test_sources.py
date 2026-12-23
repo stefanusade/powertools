@@ -18,6 +18,7 @@ from powertools.sources import (
     BUILTIN_APP_IDS,
     PRESETS,
     activity_type_for,
+    play_button_for,
     preset_for_app_id,
     resolve_app_id,
     source_key,
@@ -341,6 +342,30 @@ class ActivityTypeTests(unittest.TestCase):
             activity_type_for("netflix", "123456789012345678"),
             ACTIVITY_TYPE_WATCHING,
         )
+
+
+class PlayButtonTests(unittest.TestCase):
+    def test_youtube_music_pakai_label_dan_pencarian(self):
+        button = play_button_for("youtube-music", "Crescendo", "NMIXX")
+        self.assertEqual(button["label"], "Putar di YouTube Music")
+        self.assertTrue(button["url"].startswith(
+            "https://music.youtube.com/search?q="))
+        self.assertIn("Crescendo", button["url"])
+
+    def test_spotify_dan_youtube(self):
+        self.assertEqual(
+            play_button_for("spotify", "Lagu")["label"], "Putar di Spotify")
+        self.assertEqual(
+            play_button_for("youtube", "Video")["label"], "Tonton di YouTube")
+
+    def test_url_media_dipakai_langsung(self):
+        button = play_button_for(
+            "youtube-music", "Lagu", "Artis",
+            url="https://music.youtube.com/watch?v=abc123")
+        self.assertEqual(button["url"], "https://music.youtube.com/watch?v=abc123")
+
+    def test_sumber_tak_dikenal_tidak_punya_tombol(self):
+        self.assertIsNone(play_button_for("vlc", "Lagu", "Artis"))
 
 
 if __name__ == "__main__":

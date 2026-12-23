@@ -118,6 +118,14 @@ DEFAULTS: dict[str, Any] = {
         # Kirim cover album http(s) sebagai large_image. Cover file:// dan
         # data: dilewati karena Discord tidak bisa mengambilnya.
         "show_album_art": True,
+        # Tombol "Putar di YouTube Music" / "Putar di Spotify" di bawah
+        # activity (Discord Rich Presence buttons).
+        "show_play_button": True,
+        # Cover Chromium/Brave berupa file:// lokal yang tidak bisa dibaca
+        # Discord. Jika true (opt-in), cover diunggah sementara ke host publik
+        # agar bisa ditampilkan; default false = tetap lokal.
+        "upload_local_art": False,
+        "art_upload_endpoint": "https://pomf2.lain.la/upload.php",
         # Catatan: Listening to/Watching selalu opt-in lewat dynamic island.
         # Tidak ada saklar "otomatis" untuk mengirim activity tanpa dipilih.
     },

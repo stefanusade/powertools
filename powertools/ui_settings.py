@@ -562,6 +562,24 @@ class SettingsWindow(Gtk.ApplicationWindow):
                          "discord.show_paused")
         self._add_switch(box, "Tampilkan cover album",
                          "discord.show_album_art")
+        self._add_switch(box, "Tampilkan tombol Putar di Discord",
+                         "discord.show_play_button")
+        self._add_switch(
+            box,
+            "Unggah cover lokal agar tampil di Discord (host publik sementara)",
+            "discord.upload_local_art",
+        )
+        art_note = Gtk.Label(
+            label="Cover dari browser (YouTube Music di Brave/Chromium) berupa "
+                  "berkas lokal yang tidak bisa dibaca Discord. Mengaktifkan "
+                  "opsi ini akan mengunggah cover itu sementara ke host publik "
+                  "(default pomf2.lain.la) "
+                  "sehingga terlihat di profil Discord.",
+            xalign=0,
+            wrap=True,
+        )
+        art_note.add_css_class("pt-faint")
+        box.append(art_note)
 
         section = Gtk.Label(label="Judul activity di Discord", xalign=0)
         section.add_css_class("pt-section")

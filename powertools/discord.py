@@ -141,6 +141,7 @@ def build_activity(
     show_paused: bool = False,
     show_album_art: bool = True,
     fallback_asset: object = "",
+    buttons: object = None,
     activity_type: object = ACTIVITY_TYPE_LISTENING,
 ) -> dict[str, Any] | None:
     """Susun objek activity Discord (2 = Listening to, 3 = Watching).
@@ -214,6 +215,23 @@ def build_activity(
                 "large_image": fallback,
                 "large_text": _clip(clean_album or clean_title),
             }
+
+    if isinstance(buttons, (list, tuple)):
+        clean_buttons: list[dict[str, str]] = []
+        for item in buttons:
+            if not isinstance(item, dict):
+                continue
+            label = _clip(item.get("label"), 32)
+            url = str(item.get("url") or "").strip()
+            if not label or not url.startswith(("http://", "https://")):
+                continue
+            if len(url) > 512:
+                continue
+            clean_buttons.append({"label": label, "url": url})
+            if len(clean_buttons) >= 2:
+                break
+        if clean_buttons:
+            activity["buttons"] = clean_buttons
 
     return activity
 

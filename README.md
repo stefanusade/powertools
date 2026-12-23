@@ -201,8 +201,14 @@ Tidak perlu bot, token, atau login. PowerTools hanya berbicara dengan Discord
 desktop lewat socket lokal (`discord-ipc-*`), termasuk versi Flatpak/Snap;
 Discord sendirilah yang menyinkronkan status ke profil. Status otomatis hilang
 saat lagu berhenti, modul dimatikan, atau Discord ditutup.
-`discord.show_paused` menampilkan status saat lagu dijeda, dan
-`discord.show_album_art` mengirim cover album `http(s)`.
+`discord.show_paused` menampilkan status saat lagu dijeda,
+`discord.show_album_art` mengirim cover album, dan `discord.show_play_button`
+menambah tombol **Putar di Spotify / Putar di YouTube Music / Tonton di
+YouTube** di bawah activity (tombol Rich Presence hanya terlihat oleh pengguna
+lain, bukan di profil sendiri). Untuk cover lokal dari browser seperti YouTube
+Music di Brave/Chromium, aktifkan `discord.upload_local_art` agar cover
+sementara diunggah ke host publik (`discord.art_upload_endpoint`, default
+`pomf2.lain.la`) — tanpa itu Discord tidak bisa membaca `file://` lokal.
 
 Discord harus berjalan dan PowerTools harus tetap di background
 (`resident: true`, default) agar status terus diperbarui. Jika Discord belum
@@ -333,14 +339,23 @@ mpv biasanya `http(s)` sehingga langsung tampil. Browser (YouTube Music,
 SoundCloud) melaporkan cover sebagai file sementara `file:///tmp/...` yang tidak
 bisa diakses Discord, sehingga muncul tanda **"?"**.
 
-Solusinya unggah satu gambar di Developer Portal → **Rich Presence** →
-**Art Assets** (mis. nama asset `music`), lalu isi:
+Dua pilihan untuk cover lokal:
 
-```bash
-powertools config set discord.fallback_asset music
-```
+1. **Unggah sementara (otomatis, opt-in)** — nyalakan **Unggah cover lokal
+   agar tampil di Discord** di Pengaturan → Discord Listening, atau:
+   ```bash
+   powertools config set discord.upload_local_art true
+   ```
+   PowerTools membaca berkas cover lokal lalu mengunggahnya sementara ke host
+   publik (`https://pomf2.lain.la`, bisa diganti lewat
+   `discord.art_upload_endpoint`) supaya Discord bisa menampilkannya. Cover
+   menjadi URL publik selama host menyimpannya.
+2. **Asset statis** — unggah satu gambar di Developer Portal → **Rich Presence** →
+   **Art Assets** (mis. nama asset `music`), lalu isi:
+   ```bash
+   powertools config set discord.fallback_asset music
+   ```
 
-Asset itu dipakai setiap kali cover hanya tersedia sebagai file lokal.
 `discord.show_album_art: false` mematikan gambar sama sekali (tidak ada "?").
 Kalau nama asset salah, status di Pengaturan berubah menjadi
 *"asset \"…\" tidak ada di portal Discord"* — Discord memang membuang asset
@@ -765,7 +780,10 @@ Berkas: `~/.config/powertools/config.json` (dibuat otomatis saat pertama jalan).
     "app_ids": {},
     "fallback_asset": "",
     "show_paused": false,
-    "show_album_art": true
+    "show_album_art": true,
+    "show_play_button": true,
+    "upload_local_art": false,
+    "art_upload_endpoint": "https://pomf2.lain.la/upload.php"
   }
 }
 ```
@@ -798,7 +816,10 @@ Berkas: `~/.config/powertools/config.json` (dibuat otomatis saat pertama jalan).
 | `discord.use_builtin_ids` | `true`: sumber tanpa pemetaan memakai preset `default`. `false`: sumber tanpa pemetaan tidak dikirim ke Discord. Diatur lewat dropdown baris **Sumber lain** di Pengaturan. Default `true`. |
 | `discord.fallback_asset` | Nama asset Rich Presence (Developer Portal → Art Assets) yang dipakai saat cover hanya berupa file lokal, supaya tidak muncul tanda "?". |
 | `discord.show_paused` | `true`: status tetap tampil saat lagu dijeda (tanpa progress bar). Default `false`. |
-| `discord.show_album_art` | `true`: kirim cover album `http(s)` sebagai gambar besar. Cover `file://` dan `data:` diganti `fallback_asset` (atau dilewati kalau kosong). Default `true`. |
+| `discord.show_album_art` | `true`: kirim cover album `http(s)` sebagai gambar besar. Cover `file://` dan `data:` diganti `fallback_asset` (atau dilewati kalau kosong), kecuali `upload_local_art` aktif. Default `true`. |
+| `discord.show_play_button` | `true`: tampilkan tombol Putar/Tonton di activity Discord untuk Spotify/YouTube Music/YouTube. Default `true`. |
+| `discord.upload_local_art` | `true`: unggah cover lokal (`file://`/`data:`) sementara ke host publik agar Discord bisa menampilkannya. Default `false` (opt-in; cover tidak keluar dari perangkat bila mati). |
+| `discord.art_upload_endpoint` | Endpoint host unggah cover lokal. Default `https://pomf2.lain.la/upload.php`. |
 
 Sebagian besar pengaturan (termasuk semua saklar modul) langsung berlaku. Kalau
 ada nilai yang belum terbaca (mis. aplikasi sedang versi lama), jalankan
