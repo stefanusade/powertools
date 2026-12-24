@@ -269,6 +269,8 @@ export class MediaIsland {
         this._seekFraction = 0;
 
         this._artUrl = '';
+        this._artTrackKey = '';
+        this._artAppliedStat = '';
         this._artToken = 0;
         this._soup = null;
 
@@ -1000,6 +1002,8 @@ export class MediaIsland {
                     tab.title,
                     metadata?.artist ?? '',
                     metadata?.artUrl ?? '',
+                    metadata?.trackId ?? '',
+                    metadata?.length ?? 0,
                 ].join('\u0001');
             })
             .join('\u0002');
@@ -1226,7 +1230,13 @@ export class MediaIsland {
         this._next.opacity = player.canGoNext() ? 255 : 90;
         this._progressRow.visible = true;
 
-        this._setCover(metadata.artUrl);
+        const artKey = [
+            metadata.trackId ?? '',
+            metadata.title ?? '',
+            metadata.artist ?? '',
+            metadata.length ?? 0,
+        ].join('|');
+        this._setCover(metadata.artUrl, artKey);
         this._updateProgress();
         this._applyDiscordUi();
     }
@@ -1752,12 +1762,20 @@ export class MediaIsland {
     }
 
     // ----------------------------------------------------------- album art
-    _setCover(url) {
-        if (url === this._artUrl)
+    _setCover(url, artKey = '') {
+        const urlChanged = url !== this._artUrl;
+        if (!urlChanged && artKey === this._artTrackKey)
             return;
+        // Chromium/Brave sering memakai SATU berkas temp yang sama untuk
+        // beberapa lagu lalu menimpanya. Jika URL-nya sama tetapi lagu
+        // berganti, jangan pakai stat lama; tunggu isi berkas berubah dulu.
+        const baseline = urlChanged ? '' : this._artAppliedStat;
         this._artUrl = url;
+        this._artTrackKey = artKey;
         this._artToken++;
         const token = this._artToken;
+        if (urlChanged)
+            this._artAppliedStat = '';
 
         this._coverIcon.gicon = null;
         this._coverIcon.icon_name = 'audio-x-generic-symbolic';
@@ -1771,39 +1789,76 @@ export class MediaIsland {
             return;
         }
         if (url.startsWith('file:')) {
-            // Chromium/Brave kadang mengirim Metadata sebelum berkas cover
-            // selesai dibuat; coba lagi sebentar jangan langsung menyerah.
-            this._artFromFile(url, token, 0);
+            this._artFromFile(url, token, 0, baseline || null);
             return;
         }
         if (url.startsWith('http://') || url.startsWith('https://'))
             this._artFromNetwork(url, token);
     }
 
-    _artFromFile(url, token, attempt) {
+    _artFileStat(file) {
+        try {
+            const info = file.query_info(
+                'standard::size,time::modified,time::modified-usec',
+                Gio.FileQueryInfoFlags.NONE, null);
+            const size = info.get_size();
+            if (size <= 0)
+                return '';
+            return [
+                size,
+                info.get_attribute_uint64('time::modified'),
+                info.get_attribute_uint32('time::modified-usec'),
+            ].join(':');
+        } catch (e) {
+            return '';
+        }
+    }
+
+    _artFromFile(url, token, attempt, baseline) {
         if (token !== this._artToken || !this._coverIcon)
             return;
         const file = Gio.File.new_for_uri(url);
-        if (file.query_exists(null)) {
-            this._applyArt(file, token);
+        const stat = this._artFileStat(file);
+        if (stat && (baseline === null || stat !== baseline)) {
+            this._applyArt(file, token, stat);
             return;
         }
-        if (attempt >= 10)
+        if (stat && baseline !== null && attempt >= 12) {
+            // Berkas tidak berubah (mis. album yang sama); tampilkan yang ada.
+            this._applyArt(file, token, stat);
             return;
-        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => {
+        }
+        if (!stat && attempt >= 20)
+            return;
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 120, () => {
             if (token !== this._artToken || this._destroyed)
                 return GLib.SOURCE_REMOVE;
-            this._artFromFile(url, token, attempt + 1);
+            this._artFromFile(url, token, attempt + 1, baseline);
             return GLib.SOURCE_REMOVE;
         });
     }
 
-    _applyArt(file, token) {
+    _applyArt(file, token, stat = '') {
         if (token !== this._artToken || !this._coverIcon)
             return;
+        let gicon = null;
+        try {
+            // BytesIcon membawa isi baru: FileIcon dengan path temp yang sama
+            // bisa memakai cache pixbuf sehingga cover tampil satu lagu telat.
+            const [, contents] = file.load_contents(null);
+            if (contents && contents.length > 0)
+                gicon = new Gio.BytesIcon({
+                    bytes: GLib.Bytes.new(contents),
+                });
+        } catch (e) {
+            gicon = null;
+        }
+        if (!gicon)
+            gicon = new Gio.FileIcon({file});
+        this._artAppliedStat = stat || this._artFileStat(file);
         this._coverIcon.icon_name = null;
         this._coverIcon.icon_size = 52;
-        this._coverIcon.gicon = new Gio.FileIcon({file});
+        this._coverIcon.gicon = gicon;
     }
 
     _artFromData(url, token) {
