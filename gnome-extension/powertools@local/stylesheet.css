@@ -183,6 +183,11 @@
     background-color: rgba(255, 255, 255, 0.24);
 }
 
+.pt-media-pin-active {
+    background-color: rgba(143, 177, 255, 0.24);
+    color: #d7e4ff;
+}
+
 .pt-media-play {
     width: 34px;
     height: 34px;

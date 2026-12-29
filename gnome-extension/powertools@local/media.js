@@ -271,6 +271,7 @@ export class MediaIsland {
         this._compactCollapsed = false;
         this._compactResizing = false;
         this._hoverBlockUntilLeave = false;
+        this._pinned = false;
 
         this._hoverWatch = 0;
         this._hoverStart = 0;
@@ -557,6 +558,14 @@ export class MediaIsland {
         this._next = this._makeButton('pt-media-button', this._nextIcon,
             () => this._nextTrack());
         controls.add_child(this._next);
+
+        this._pinIcon = new St.Icon({
+            icon_name: 'view-pin-symbolic',
+            icon_size: 14,
+        });
+        this._pinButton = this._makeButton(
+            'pt-media-button', this._pinIcon, () => this._togglePinned());
+        controls.add_child(this._pinButton);
 
         row.add_child(controls);
         this._mediaCol.add_child(row);
@@ -1281,6 +1290,23 @@ export class MediaIsland {
             this._shapeArea.queue_repaint();
     }
 
+    _syncPinUi() {
+        if (!this._pinButton)
+            return;
+        if (this._pinned)
+            this._pinButton.add_style_class_name('pt-media-pin-active');
+        else
+            this._pinButton.remove_style_class_name('pt-media-pin-active');
+    }
+
+    _togglePinned() {
+        this._pinned = !this._pinned;
+        this._autoHideAt = 0;
+        this._leftAt = 0;
+        this._syncPinUi();
+        console.log('[powertools-media] pin', this._pinned);
+    }
+
     _finishCompactResize() {
         this._compactResizing = false;
         if (this._destroyed || !this._island)
@@ -1411,11 +1437,12 @@ export class MediaIsland {
             this._syncLayout(true);
         }
 
-        this._autoHideAt = reason === 'change' ? now + this.popupMs : 0;
+        this._autoHideAt = (!this._pinned && reason === 'change')
+            ? now + this.popupMs : 0;
     }
 
     _collapse() {
-        if (!this._shown || !this._expanded)
+        if (!this._shown || !this._expanded || this._pinned)
             return;
         if (!this._compactLyricText()) {
             this._hide();
@@ -1535,20 +1562,26 @@ export class MediaIsland {
         if (!this._shown || !this._expanded)
             return GLib.SOURCE_REMOVE;
 
-        const [x, y] = global.get_pointer();
-        const keep = this._dragging || this._pointerInIsland() ||
-            this._inHotZone(x, y);
-        if (keep) {
+        if (this._pinned) {
             this._leftAt = 0;
-            if (this._autoHideAt)
-                this._autoHideAt = Math.max(this._autoHideAt, now + 1200);
+            this._autoHideAt = 0;
         } else {
-            if (!this._leftAt)
-                this._leftAt = now;
-            const deadlineReached = !this._autoHideAt || now >= this._autoHideAt;
-            if (now - this._leftAt >= HIDE_GRACE_MS && deadlineReached) {
-                this._collapse();
-                return GLib.SOURCE_REMOVE;
+            const [x, y] = global.get_pointer();
+            const keep = this._dragging || this._pointerInIsland() ||
+                this._inHotZone(x, y);
+            if (keep) {
+                this._leftAt = 0;
+                if (this._autoHideAt)
+                    this._autoHideAt = Math.max(this._autoHideAt, now + 1200);
+            } else {
+                if (!this._leftAt)
+                    this._leftAt = now;
+                const deadlineReached = !this._autoHideAt ||
+                    now >= this._autoHideAt;
+                if (now - this._leftAt >= HIDE_GRACE_MS && deadlineReached) {
+                    this._collapse();
+                    return GLib.SOURCE_REMOVE;
+                }
             }
         }
 
