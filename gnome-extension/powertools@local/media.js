@@ -57,6 +57,7 @@ const MAX_ART_BYTES = 6 * 1024 * 1024;
 const ART_MAX_AGE_DAYS = 30;
 
 const ISLAND_WIDTH = 304;
+const ISLAND_DETACHED_WIDTH = 320;
 const ISLAND_EXPANDED_PAD_X = 64;
 const ISLAND_COMPACT_PAD_X = 52;
 const ISLAND_COMPACT_MIN = 190;
@@ -425,6 +426,7 @@ export class MediaIsland {
             x_expand: true,
         });
         this._mediaCol.set_width(MEDIA_COL_WIDTH);
+        this._mediaColWidthRequested = MEDIA_COL_WIDTH;
         this._expandedRow.add_child(this._mediaCol);
 
         this._compactBox = makeBox(true, 'pt-media-compact', {
@@ -1040,6 +1042,23 @@ export class MediaIsland {
         );
     }
 
+    _lyricsDetached() {
+        const state = this._lyricsState;
+        return Boolean(state?.detached || state?.windowVisible);
+    }
+
+    _syncMediaColumnWidth() {
+        if (!this._mediaCol || this._destroyed)
+            return;
+        const width = this._lyricsDetached()
+            ? ISLAND_DETACHED_WIDTH - ISLAND_EXPANDED_PAD_X
+            : MEDIA_COL_WIDTH;
+        if (this._mediaColWidthRequested === width)
+            return;
+        this._mediaColWidthRequested = width;
+        this._mediaCol.set_width(width);
+    }
+
     _compactLyricText() {
         const state = this._lyricsState;
         if (!state?.enabled || state.detached || !state.hasLyrics)
@@ -1048,6 +1067,7 @@ export class MediaIsland {
     }
 
     _targetIslandWidth() {
+        this._syncMediaColumnWidth();
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor)
             return ISLAND_WIDTH;
@@ -1058,6 +1078,11 @@ export class MediaIsland {
                 const wide = ISLAND_EXPANDED_PAD_X + MEDIA_COL_WIDTH +
                     16 + ISLAND_LYRICS_WIDTH;
                 return Math.round(Math.min(monitor.width - 64, wide));
+            }
+            if (this._lyricsDetached()) {
+                return Math.round(Math.min(
+                    ISLAND_DETACHED_WIDTH,
+                    Math.max(ISLAND_MIN_WIDTH, monitor.width - 40)));
             }
             return base;
         }
