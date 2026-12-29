@@ -735,7 +735,7 @@ export class MediaIsland {
         lyricsFooter.layout_manager.spacing = 8;
         this._eqArea = new St.DrawingArea({
             style_class: 'pt-media-eq',
-            width: 26,
+            width: 46,
             height: 16,
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -1307,8 +1307,8 @@ export class MediaIsland {
         const height = area.height;
         if (width <= 0 || height <= 0)
             return;
-        const bars = 4;
-        const gap = 3;
+        const bars = 8;
+        const gap = 2;
         const barWidth = Math.max(2, (width - gap * (bars - 1)) / bars);
         const t = nowMs() / 1000;
         const playing = Boolean(this._active?.isPlaying());
