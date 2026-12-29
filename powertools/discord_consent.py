@@ -97,7 +97,12 @@ class DiscordConsent:
         entry["expires_ms"] = 0
         self.candidates[entry["id"]] = entry
 
-    def handle_tracks(self, tracks: object) -> ConsentResult:
+    def handle_tracks(
+        self,
+        tracks: object,
+        *,
+        present_owners: set[str] | None = None,
+    ) -> ConsentResult:
         """Perbarui kandidat dari snapshot semua pemutar MPRIS."""
         self._prune()
 
@@ -112,8 +117,22 @@ class DiscordConsent:
 
         cleared = False
         if self.selected and self.selected["id"] not in current_ids:
-            self.selected = None
-            cleared = True
+            owner = self.selected.get("owner", "")
+            has_metadata = any(
+                getattr(track, "owner", "") == owner
+                for track in by_id.values()
+            )
+            # Browser kadang mengosongkan Metadata sesaat saat Next/Prev.
+            # Selama pemutarnya masih ada (belum ditutup), pilihan jangan
+            # dihapus hanya karena metadata sedang transien.
+            transient_missing = bool(
+                present_owners is not None
+                and owner in present_owners
+                and not has_metadata
+            )
+            if not transient_missing:
+                self.selected = None
+                cleared = True
 
         # Kandidat yang pemutarnya hilang atau berganti sumber dibuang.
         for cid in list(self.candidates):

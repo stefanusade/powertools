@@ -344,6 +344,14 @@ class MprisWatcher:
     def track_for(self, owner: str) -> Track | None:
         return self._tracks_by_owner.get(str(owner or ""))
 
+    def present_owners(self) -> set[str]:
+        """Semua pemutar yang masih terhubung (walau metadata sementara kosong)."""
+        return {
+            owner
+            for owner, player in self._players.items()
+            if player.proxy is not None
+        }
+
     def position_for(self, owner: str) -> tuple[float, bool]:
         """Posisi (detik) dan status putar satu pemutar, untuk Discord."""
         player = self._players.get(str(owner or ""))

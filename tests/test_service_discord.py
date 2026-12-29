@@ -294,6 +294,65 @@ class DiscordOptInFlowTests(unittest.TestCase):
         self.assertEqual(state["candidates"][0]["source"], "youtube")
         self.assertEqual(app._discord.updates[-1]["details"], "Judul lagu")
 
+    def test_next_lagu_browser_tidak_mematikan_pilihan(self):
+        app = _ServiceFake()
+        first = _track("youtube-music", "Lagu 1")
+        first.owner = "org.mpris.MediaPlayer2.brave.instance1"
+        app._mpris._tracks = [first]
+        app._discord_handle_tracks(
+            [first], present_owners={first.owner})
+        self.assertTrue(app.select_discord(first.owner, first.key))
+        self.assertIsNotNone(app._discord_consent.selected)
+
+        second = _track("brave", "Lagu 2")
+        second.owner = first.owner
+        app._mpris._tracks = [second]
+        app._discord_handle_tracks(
+            [second], present_owners={second.owner})
+        state = app.discord_state()
+        self.assertIsNotNone(state["selected"])
+        self.assertEqual(state["selected"]["source"], "youtube-music")
+        self.assertEqual(len(state["candidates"]), 0)
+
+    def test_next_lagu_browser_mengadopsi_sumber_spesifik(self):
+        app = _ServiceFake()
+        owner = "org.mpris.MediaPlayer2.brave.instance1"
+        first = _track("brave", "Lagu 1")
+        first.owner = owner
+        app._mpris._tracks = [first]
+        app._discord_handle_tracks([first], present_owners={owner})
+        self.assertTrue(app.select_discord(owner, first.key))
+        self.assertIsNotNone(app._discord_consent.selected)
+
+        second = _track("youtube-music", "Lagu 2")
+        second.owner = owner
+        app._mpris._tracks = [second]
+        app._discord_handle_tracks([second], present_owners={owner})
+        state = app.discord_state()
+        self.assertIsNotNone(state["selected"])
+        self.assertEqual(state["selected"]["source"], "youtube-music")
+        self.assertEqual(len(state["candidates"]), 0)
+        self.assertEqual(app._discord.updates[-1]["details"], "Lagu 2")
+
+    def test_metadata_kosong_sementara_tidak_mematikan_pilihan(self):
+        app = _ServiceFake()
+        owner = "org.mpris.MediaPlayer2.brave.instance1"
+        first = _track("youtube-music", "Lagu 1")
+        first.owner = owner
+        app._mpris._tracks = [first]
+        app._discord_handle_tracks([first], present_owners={owner})
+        self.assertTrue(app.select_discord(owner, first.key))
+
+        app._discord_handle_tracks([], present_owners={owner})
+        state = app.discord_state()
+        self.assertIsNotNone(state["selected"])
+        self.assertEqual(state["selected"]["source"], "youtube-music")
+
+        second = _track("youtube-music", "Lagu 2")
+        second.owner = owner
+        app._discord_handle_tracks([second], present_owners={owner})
+        self.assertEqual(app._discord.updates[-1]["details"], "Lagu 2")
+
     def test_toggle_langsung_dan_matikan(self):
         app = _ServiceFake()
         track = _track("spotify")

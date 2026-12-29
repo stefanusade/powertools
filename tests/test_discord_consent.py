@@ -240,6 +240,21 @@ class ConsentTests(unittest.TestCase):
         self.assertIsNone(consent.state()["selected"])
         self.assertFalse(consent.clear_selection())
 
+
+    def test_metadata_hilang_sementara_tidak_menghapus_pilihan(self):
+        consent, _clock = self._consent()
+        tracks = [_track("spotify", "spotify")]
+        consent.handle_tracks(tracks, present_owners={"spotify"})
+        consent.select("spotify", "k1")
+        result = consent.handle_tracks([], present_owners={"spotify"})
+        self.assertFalse(result.selection_cleared)
+        self.assertIsNotNone(consent.state()["selected"])
+        result = consent.handle_tracks(tracks, present_owners={"spotify"})
+        self.assertEqual(result.selected_track.key, "k1")
+        # Pemutar benar-benar hilang -> pilihan dilepas.
+        result = consent.handle_tracks([], present_owners=set())
+        self.assertTrue(result.selection_cleared)
+
     def test_reset_mengosongkan_semua(self):
         consent, _clock = self._consent()
         consent.handle_tracks([_track("spotify", "spotify")])

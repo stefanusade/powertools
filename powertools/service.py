@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import threading
@@ -22,10 +23,11 @@ from .dbusutil import session_bus
 from .discord import DiscordPresence, build_activity, valid_app_id
 from .discord_art import DEFAULT_ENDPOINT as DEFAULT_ART_ENDPOINT
 from .discord_art import upload_art_url
-from .discord_consent import DiscordConsent
+from .discord_consent import DiscordConsent, target_id
 from .mpris import MprisWatcher
 from .sources import (
     APP_PRESETS,
+    BROWSER_SOURCES,
     WATCHING_SOURCES,
     activity_type_for,
     play_button_for,
@@ -625,7 +627,8 @@ class PowerToolsApp(Gtk.Application):
 
     def _on_media_players(self, tracks) -> None:
         """Snapshot semua pemutar MPRIS untuk opt-in Listening to Discord."""
-        self._discord_handle_tracks(tracks)
+        present = self._mpris.present_owners() if self._mpris is not None else None
+        self._discord_handle_tracks(tracks, present_owners=present)
 
     def _on_media_player_position(
         self, owner: str, seconds: float, playing: bool
@@ -758,14 +761,44 @@ class PowerToolsApp(Gtk.Application):
             self._set_discord_status("Application ID preset tidak tersedia")
             return
         if self._mpris is not None:
-            self._discord_handle_tracks(self._mpris.tracks())
+            self._discord_handle_tracks(
+                self._mpris.tracks(),
+                present_owners=self._mpris.present_owners(),
+            )
         self._discord_sync(force=True)
 
-    def _discord_handle_tracks(self, tracks) -> None:
+    def _discord_handle_tracks(self, tracks, present_owners=None) -> None:
         """Proses snapshot MPRIS: kandidat baru, pilihan aktif, lalu kirim."""
         if not self.cfg.module_enabled("discord"):
             return
-        result = self._discord_consent.handle_tracks(tracks)
+        selected = self._discord_consent.selected
+        if selected is not None:
+            normalized = []
+            for track in tracks or ():
+                source = str(getattr(track, "source", "") or "")
+                same_owner = (
+                    getattr(track, "owner", "") == selected.get("owner")
+                )
+                if same_owner and source != selected.get("source"):
+                    if source in BROWSER_SOURCES:
+                        # Deteksi situs browser bisa jatuh ke nama browser
+                        # sesaat saat lagu berganti (Next/Prev). Pertahankan
+                        # sumber situs yang dipilih agar Listening tidak mati.
+                        track = copy.copy(track)
+                        track.source = selected.get("source", "")
+                    elif selected.get("source") in BROWSER_SOURCES:
+                        # Sebaliknya, deteksi situs bisa baru membaik setelah
+                        # metadata berikutnya datang. Perbarui target ke situs
+                        # yang lebih spesifik tanpa melepas pilihan pengguna.
+                        selected["source"] = source
+                        selected["id"] = target_id(
+                            selected.get("owner", ""), source
+                        )
+                normalized.append(track)
+            tracks = normalized
+        result = self._discord_consent.handle_tracks(
+            tracks, present_owners=present_owners
+        )
         track = result.selected_track
         if track is not None:
             previous = self._discord_track
