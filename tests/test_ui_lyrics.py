@@ -485,6 +485,33 @@ class IslandLyricsTests(unittest.TestCase):
         self.assertEqual(state["current"], "Mencari lirik…")
         self.assertEqual(state["next"], "")
 
+    def test_island_state_menyertakan_switch_romanize(self):
+        window = _make_window(self)
+        window._track = self.Track()
+        window._track_key = "spotify:island"
+        window._lyrics = lyrics.Lyrics(
+            track="Lagu Island", artist="Artis",
+            synced=[
+                lyrics.LyricLine(1.0, "너의 이름을"),
+                lyrics.LyricLine(5.0, "부르는 밤"),
+            ],
+            romaji=[
+                lyrics.LyricLine(1.0, "neoui ireumeul"),
+                lyrics.LyricLine(5.0, "bureuneun bam"),
+            ],
+            romaji_source="transliterasi lokal",
+        )
+        window._render_lyrics(window._lyrics)
+        state = window.island_state()
+        self.assertTrue(state["hasRomaji"])
+        self.assertFalse(state["romanize"])
+        self.assertNotIn("romaji", state["source"])
+
+        window._app.set_lyrics_romanize(True)
+        state = window.island_state()
+        self.assertTrue(state["romanize"])
+        self.assertIn("romaji", state["source"])
+
     def test_tombol_kembali_ke_island(self):
         window = _make_window(self)
         calls = []

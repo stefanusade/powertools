@@ -79,6 +79,10 @@ LYRICS_BUS_XML = """
     <method name="ReturnLyricsToIsland">
       <arg type="b" direction="out" name="ok"/>
     </method>
+    <method name="SetLyricsRomanize">
+      <arg type="b" direction="in" name="enabled"/>
+      <arg type="b" direction="out" name="ok"/>
+    </method>
   </interface>
 </node>
 """
@@ -1032,6 +1036,8 @@ class PowerToolsApp(Gtk.Application):
                 "status": "",
                 "trackKey": str(getattr(track, "key", "") or ""),
                 "hasLyrics": False,
+                "hasRomaji": False,
+                "romanize": bool(self.cfg.get("lyrics.romanize", False)),
                 "video": self._lyrics_video is not None,
                 "position": float(self._lyrics_position),
             }
@@ -1099,7 +1105,7 @@ class PowerToolsApp(Gtk.Application):
         _object_path,
         _interface_name,
         method_name,
-        _parameters,
+        parameters,
         invocation,
     ) -> None:
         try:
@@ -1116,6 +1122,12 @@ class PowerToolsApp(Gtk.Application):
                 if ok:
                     self.return_lyrics_to_island()
                 invocation.return_value(GLib.Variant("(b)", (ok,)))
+            elif method_name == "SetLyricsRomanize":
+                ok = bool(self.cfg.module_enabled("lyrics"))
+                if ok:
+                    (enabled,) = parameters.unpack()
+                    self.set_lyrics_romanize(bool(enabled))
+                invocation.return_value(GLib.Variant("(b)", (bool(ok),)))
             else:
                 invocation.return_dbus_error(
                     config.LYRICS_BUS_IFACE,

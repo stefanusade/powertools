@@ -321,6 +321,7 @@ export class MediaIsland {
         this._lyricsFetchPending = false;
         this._lyricsFetchAgain = false;
         this._lyricsLastFetch = 0;
+        this._romanizePending = null;
 
         this._signalIds = [];
         this._settingsIds = [];
@@ -741,6 +742,42 @@ export class MediaIsland {
         this._eqArea.connect('repaint', area => this._drawEq(area));
         lyricsFooter.add_child(this._eqArea);
         lyricsFooter.add_child(new St.Widget({x_expand: true}));
+
+        const romanizeContent = makeBox(false, null, {
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        romanizeContent.layout_manager.spacing = 5;
+        romanizeContent.add_child(new St.Label({
+            style_class: 'pt-media-romanize-label',
+            text: 'Romaji',
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        this._romanizeTrack = new St.Bin({
+            style_class: 'pt-media-romanize-track',
+            width: 26,
+            height: 14,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._romanizeKnob = new St.Bin({
+            style_class: 'pt-media-romanize-knob',
+            width: 10,
+            height: 10,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._romanizeTrack.set_child(this._romanizeKnob);
+        romanizeContent.add_child(this._romanizeTrack);
+        this._romanizeButton = new St.Button({
+            style_class: 'pt-media-romanize',
+            can_focus: false,
+            reactive: true,
+            track_hover: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+            child: romanizeContent,
+        });
+        this._romanizeButton.connect('clicked', () => this._toggleRomanize());
+        lyricsFooter.add_child(this._romanizeButton);
 
         this._lyricsOpenIcon = new St.Icon({
             icon_name: 'window-new-symbolic',
@@ -1438,9 +1475,83 @@ export class MediaIsland {
         }
     }
 
+    _syncRomanizeUi() {
+        if (!this._romanizeButton || this._destroyed)
+            return;
+        const state = this._lyricsState;
+        const available = Boolean(
+            state?.enabled && !state?.detached && state?.hasRomaji);
+        const active = this._romanizePending !== null
+            ? this._romanizePending
+            : Boolean(state?.romanize);
+        this._romanizeButton.visible = available;
+        this._romanizeButton.reactive = available;
+        if (active)
+            this._romanizeButton.add_style_class_name(
+                'pt-media-romanize-active');
+        else
+            this._romanizeButton.remove_style_class_name(
+                'pt-media-romanize-active');
+        if (this._romanizeKnob) {
+            this._romanizeKnob.x_align = active
+                ? Clutter.ActorAlign.END
+                : Clutter.ActorAlign.START;
+        }
+    }
+
+    _toggleRomanize() {
+        const state = this._lyricsState;
+        if (!state?.enabled || state.detached || !state.hasRomaji ||
+            !Gio.DBus.session)
+            return;
+        const current = this._romanizePending !== null
+            ? this._romanizePending
+            : Boolean(state.romanize);
+        const enabled = !current;
+        this._romanizePending = enabled;
+        this._syncRomanizeUi();
+        try {
+            Gio.DBus.session.call(
+                APP_ID,
+                LYRICS_PATH,
+                LYRICS_IFACE,
+                'SetLyricsRomanize',
+                new GLib.Variant('(b)', [enabled]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                1200,
+                null,
+                (bus, result) => {
+                    if (this._destroyed)
+                        return;
+                    try {
+                        bus.call_finish(result);
+                    } catch (e) {
+                        debug('SetLyricsRomanize gagal:', e.message);
+                        this._romanizePending = null;
+                        this._syncRomanizeUi();
+                        return;
+                    }
+                    this._romanizePending = null;
+                    if (this._lyricsState)
+                        this._lyricsState = {
+                            ...this._lyricsState,
+                            romanize: enabled,
+                        };
+                    this._syncRomanizeUi();
+                    this._fetchLyricsState(true);
+                });
+        } catch (e) {
+            this._romanizePending = null;
+            this._syncRomanizeUi();
+            debug('SetLyricsRomanize gagal:', e.message);
+        }
+    }
+
     _updateLyricsText() {
         if (!this._expandedRow || this._destroyed)
             return;
+        this._syncRomanizeUi();
         const state = this._lyricsState;
         if (this._lyricsPanelShouldShow()) {
             const previous = String(state?.previous || '').trim();

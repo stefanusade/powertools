@@ -476,6 +476,7 @@ class LyricsWindow(Gtk.ApplicationWindow):
                 "previous": "", "current": "", "next": "", "source": "",
                 "title": "", "artist": "",
                 "status": "", "trackKey": "", "hasLyrics": False,
+                "hasRomaji": False, "romanize": False,
                 "video": False,
             }
         current = ""
@@ -520,6 +521,10 @@ class LyricsWindow(Gtk.ApplicationWindow):
             "status": self._status.get_label(),
             "trackKey": self._track_key,
             "hasLyrics": bool(self._lyrics),
+            "hasRomaji": bool(
+                self._lyrics is not None and self._lyrics.has_romaji
+            ),
+            "romanize": bool(self._romanize),
             "video": bool(self._video_playing),
             "position": float(self._position),
         }
