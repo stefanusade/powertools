@@ -9,6 +9,40 @@
  * @param {object} objects hasil unpack GetManagedObjects BlueZ.
  * @returns {Array<{path: string, name: string, percent: number}>}
  */
+const BLUETOOTH_ICON_ALIASES = {
+    'audio-headset': 'audio-headphones-symbolic',
+    'audio-headphones': 'audio-headphones-symbolic',
+    'audio-headphones-symbolic': 'audio-headphones-symbolic',
+    'audio-speakers': 'audio-speakers-symbolic',
+    'audio-card': 'audio-card-symbolic',
+    'audio-card-symbolic': 'audio-card-symbolic',
+    'input-keyboard': 'input-keyboard-symbolic',
+    'input-keyboard-symbolic': 'input-keyboard-symbolic',
+    'input-mouse': 'input-mouse-symbolic',
+    'input-mouse-symbolic': 'input-mouse-symbolic',
+    'input-gaming': 'input-gaming-symbolic',
+    'input-gaming-symbolic': 'input-gaming-symbolic',
+    'phone': 'phone-symbolic',
+    'phone-symbolic': 'phone-symbolic',
+    'computer': 'computer-symbolic',
+    'computer-symbolic': 'computer-symbolic',
+    'video-display': 'video-display-symbolic',
+    'video-display-symbolic': 'video-display-symbolic',
+    'printer': 'printer-symbolic',
+    'printer-symbolic': 'printer-symbolic',
+    'multimedia-player': 'multimedia-player-symbolic',
+    'multimedia-player-symbolic': 'multimedia-player-symbolic',
+};
+
+export function bluetoothIconName(icon) {
+    const raw = String(icon ?? '').trim().toLowerCase();
+    if (!raw)
+        return 'bluetooth-active-symbolic';
+    if (BLUETOOTH_ICON_ALIASES[raw])
+        return BLUETOOTH_ICON_ALIASES[raw];
+    return `${raw}-symbolic`;
+}
+
 export function parseBluetoothDevices(objects) {
     const devices = [];
     if (!objects || typeof objects !== 'object')
@@ -36,6 +70,7 @@ export function parseBluetoothDevices(objects) {
             path: String(path),
             name,
             percent: Math.max(0, Math.min(100, Math.round(percent))),
+            icon: bluetoothIconName(device.Icon),
         });
     }
     devices.sort((a, b) => a.name.localeCompare(b.name));

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
-import {parseBluetoothDevices} from
-    '../../gnome-extension/powertools@local/bluetooth.js';
+import {
+    bluetoothIconName,
+    parseBluetoothDevices,
+} from '../../gnome-extension/powertools@local/bluetooth.js';
 
 let failures = 0;
 function check(name, condition, detail = '') {
@@ -49,6 +51,14 @@ equal('clamp persen', parseBluetoothDevices({
         'org.bluez.Battery1': {Percentage: 150},
     },
 })[0].percent, 100);
+equal('icon dari BlueZ', bluetoothIconName('audio-headphones'),
+    'audio-headphones-symbolic');
+equal('alias headset', bluetoothIconName('audio-headset'),
+    'audio-headphones-symbolic');
+equal('icon fallback kosong', bluetoothIconName(''),
+    'bluetooth-active-symbolic');
+equal('icon tak dikenal tetap simbolik', bluetoothIconName('unknown-device'),
+    'unknown-device-symbolic');
 
 if (failures > 0) {
     printerr(`${failures} pemeriksaan gagal`);

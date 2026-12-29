@@ -42,7 +42,7 @@ const LYRICS_PATH = '/io/github/powertools/App/Lyrics';
 const LYRICS_IFACE = 'io.github.powertools.App.Lyrics';
 const LYRICS_POLL_MS = 450;
 const ISLAND_LYRICS_WIDTH = 380;
-const ISLAND_BT_WIDTH = 172;
+const ISLAND_BT_WIDTH = 112;
 const ISLAND_COMPACT_MAX = 760;
 const MEDIA_COL_WIDTH = 300;
 const BLUETOOTH_POLL_MS = 5000;
@@ -725,11 +725,6 @@ export class MediaIsland {
             y_align: Clutter.ActorAlign.CENTER,
         });
         this._btPanel.set_width(ISLAND_BT_WIDTH);
-        this._btTitle = new St.Label({
-            style_class: 'pt-media-bt-title',
-            text: 'Bluetooth',
-        });
-        this._btPanel.add_child(this._btTitle);
         this._btRowsBox = makeBox(true, 'pt-media-bt-rows', {
             x_expand: true,
         });
@@ -1205,7 +1200,9 @@ export class MediaIsland {
 
     _applyBluetoothDevices(devices) {
         const signature = devices
-            .map(device => `${device.path}\u0001${device.name}\u0001${device.percent}`)
+            .map(device =>
+                `${device.path}\u0001${device.name}\u0001${device.percent}` +
+                `\u0001${device.icon}`)
             .join('\u0002');
         if (signature === this._btSignature)
             return;
@@ -1218,6 +1215,40 @@ export class MediaIsland {
             this._updateLyricsUi();
     }
 
+    _drawBatteryGauge(area, percent) {
+        const cr = area.get_context();
+        const width = area.width;
+        const height = area.height;
+        if (width <= 0 || height <= 0)
+            return;
+        const size = Math.min(width, height);
+        const cx = width / 2;
+        const cy = height / 2;
+        const lineWidth = 3.2;
+        const radius = Math.max(2, size / 2 - lineWidth / 2 - 0.5);
+
+        cr.newPath();
+        cr.setLineWidth(lineWidth);
+        cr.setSourceRGBA(1, 1, 1, 0.16);
+        cr.arc(cx, cy, radius, 0, Math.PI * 2);
+        cr.stroke();
+
+        const fraction = clamp(Number(percent) / 100, 0, 1);
+        if (fraction <= 0)
+            return;
+        cr.newPath();
+        cr.setLineWidth(lineWidth);
+        if (percent <= 15)
+            cr.setSourceRGBA(1, 0.43, 0.40, 0.96);
+        else if (percent <= 30)
+            cr.setSourceRGBA(1, 0.70, 0.28, 0.96);
+        else
+            cr.setSourceRGBA(143 / 255, 177 / 255, 255 / 255, 0.96);
+        cr.arc(cx, cy, radius, -Math.PI / 2,
+            -Math.PI / 2 + Math.PI * 2 * fraction);
+        cr.stroke();
+    }
+
     _renderBluetoothRows() {
         if (!this._btRowsBox)
             return;
@@ -1226,27 +1257,37 @@ export class MediaIsland {
             const row = makeBox(false, 'pt-media-bt-row', {
                 x_expand: true,
             });
-            row.layout_manager.spacing = 6;
-            row.add_child(new St.Icon({
-                icon_name: 'bluetooth-active-symbolic',
-                icon_size: 12,
-                style_class: 'pt-media-bt-icon',
-                y_align: Clutter.ActorAlign.CENTER,
-            }));
-            const name = new St.Label({
-                style_class: 'pt-media-bt-name',
-                text: device.name,
-                x_expand: true,
-                x_align: Clutter.ActorAlign.FILL,
+            row.layout_manager.spacing = 7;
+
+            const gauge = new St.Widget({
+                layout_manager: new Clutter.BinLayout(),
+                style_class: 'pt-media-bt-gauge',
+                width: 30,
+                height: 30,
                 y_align: Clutter.ActorAlign.CENTER,
             });
-            name.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-            name.clutter_text.line_wrap = false;
-            row.add_child(name);
+            const area = new St.DrawingArea({
+                x_expand: true,
+                y_expand: true,
+            });
+            area.connect('repaint',
+                widget => this._drawBatteryGauge(widget, device.percent));
+            gauge.add_child(area);
+            const icon = new St.Icon({
+                icon_name: device.icon || 'bluetooth-active-symbolic',
+                fallback_icon_name: 'bluetooth-active-symbolic',
+                icon_size: 12,
+                style_class: 'pt-media-bt-gauge-icon',
+                x_align: Clutter.ActorAlign.CENTER,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            gauge.add_child(icon);
+            row.add_child(gauge);
+
             const percent = new St.Label({
                 style_class: 'pt-media-bt-pct',
                 text: `${device.percent}%`,
-                x_align: Clutter.ActorAlign.END,
+                x_align: Clutter.ActorAlign.START,
                 y_align: Clutter.ActorAlign.CENTER,
             });
             row.add_child(percent);
