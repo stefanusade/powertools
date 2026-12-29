@@ -728,7 +728,7 @@ export class MediaIsland {
         this._btRowsBox = makeBox(true, 'pt-media-bt-rows', {
             x_expand: true,
         });
-        this._btRowsBox.layout_manager.spacing = 3;
+        this._btRowsBox.layout_manager.spacing = 5;
         this._btPanel.add_child(this._btRowsBox);
         this._expandedRow.add_child(this._btPanel);
 
