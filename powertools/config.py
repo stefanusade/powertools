@@ -22,6 +22,9 @@ VERSION = "0.1.0"
 #: Antarmuka D-Bus milik service untuk opsi Listening to di dynamic island.
 DISCORD_BUS_PATH = "/io/github/powertools/App/Discord"
 DISCORD_BUS_IFACE = "io.github.powertools.App.Discord"
+#: Antarmuka D-Bus untuk lirik di dynamic island.
+LYRICS_BUS_PATH = "/io/github/powertools/App/Lyrics"
+LYRICS_BUS_IFACE = "io.github.powertools.App.Lyrics"
 
 DEFAULTS: dict[str, Any] = {
     # Proses tetap hidup di background supaya popup muncul instan.

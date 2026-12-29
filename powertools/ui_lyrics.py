@@ -190,6 +190,7 @@ class LyricsWindow(Gtk.ApplicationWindow):
         self._fetch_token = 0
         self._fetching_key = ""
         self._fetch_cache: dict[str, lyrics.Lyrics | None] = {}
+        self._fetch_when_hidden = False
         self._scroll_source = 0
         self._scroll_target = 0.0
         self._manual_until = 0.0
@@ -335,6 +336,21 @@ class LyricsWindow(Gtk.ApplicationWindow):
         self._refresh_button.set_sensitive(False)
         header.append(self._refresh_button)
 
+        self._return_button = Gtk.Button()
+        self._return_button.add_css_class("pt-lyrics-btn")
+        self._return_button.set_child(
+            Gtk.Image.new_from_icon_name("view-restore-symbolic")
+        )
+        self._return_button.set_tooltip_text(
+            "Kembalikan lirik ke dynamic island"
+        )
+        self._return_button.connect("clicked", self._on_return_to_island)
+        self._return_button.set_visible(
+            bool(self._cfg.module_enabled("media"))
+            if hasattr(self._cfg, "module_enabled") else True
+        )
+        header.append(self._return_button)
+
         close = Gtk.Button()
         close.add_css_class("pt-lyrics-btn")
         close.set_child(Gtk.Image.new_from_icon_name("window-close-symbolic"))
@@ -442,8 +458,64 @@ class LyricsWindow(Gtk.ApplicationWindow):
         self._spinner.start()
         self._romaji_button.set_visible(False)
         self._update_time()
-        if self.get_visible():
+        # Lirik juga dipakai dynamic island, jadi service mengaktifkan
+        # pencarian saat jendela masih tersembunyi.
+        if self.get_visible() or self._fetch_when_hidden:
             self._start_fetch()
+
+    def set_fetch_when_hidden(self, enabled: bool) -> None:
+        self._fetch_when_hidden = bool(enabled)
+        if self._fetch_when_hidden and self._track is not None and \
+                self._lyrics is None and not self._fetching_key:
+            self._start_fetch()
+
+    def island_state(self) -> dict:
+        """Ringkasan lirik untuk dynamic island."""
+        if self._destroyed:
+            return {
+                "current": "", "next": "", "title": "", "artist": "",
+                "status": "", "trackKey": "", "hasLyrics": False,
+                "video": False,
+            }
+        current = ""
+        next_line = ""
+        labels = [label.get_label() for label in self._labels]
+        if self._times and labels:
+            index = self._current if 0 <= self._current < len(labels) else 0
+            current = labels[index]
+            if index + 1 < len(labels):
+                next_line = labels[index + 1]
+        elif self._plain_rows:
+            texts = [
+                row.get_label() for row in self._plain_rows
+                if row is not None and row.get_label()
+            ]
+            if texts:
+                current = texts[0]
+                if len(texts) > 1:
+                    next_line = texts[1]
+        elif labels:
+            current = labels[0]
+        if not current:
+            current = self._status.get_label()
+        return {
+            "current": current,
+            "next": next_line,
+            "title": self._title.get_label(),
+            "artist": self._artist.get_label(),
+            "status": self._status.get_label(),
+            "trackKey": self._track_key,
+            "hasLyrics": bool(self._lyrics),
+            "video": bool(self._video_playing),
+            "position": float(self._position),
+        }
+
+    def _on_return_to_island(self, _button) -> None:
+        handler = getattr(self._app, "return_lyrics_to_island", None)
+        if callable(handler):
+            handler()
+        else:
+            self.hide_window()
 
     def _set_status(self, text: str) -> None:
         """Tulis status, dengan penanda saat pemutar sedang memutar video.
@@ -524,6 +596,10 @@ class LyricsWindow(Gtk.ApplicationWindow):
             self._push_taskbar()
         self.set_pinned(bool(self._cfg.get("lyrics.pinned", False)))
         self.set_romanize(bool(self._cfg.get("lyrics.romanize", False)))
+        if hasattr(self._cfg, "module_enabled"):
+            self._return_button.set_visible(
+                bool(self._cfg.module_enabled("media"))
+            )
         self.set_position(self._raw_position, self._playing)
 
     def set_pinned(self, pinned: bool) -> None:

@@ -37,6 +37,11 @@ const APP_ID = 'io.github.powertools.App';
 const DISCORD_PATH = '/io/github/powertools/App/Discord';
 const DISCORD_IFACE = 'io.github.powertools.App.Discord';
 const DISCORD_POLL_MS = 1000;
+const LYRICS_PATH = '/io/github/powertools/App/Lyrics';
+const LYRICS_IFACE = 'io.github.powertools.App.Lyrics';
+const LYRICS_POLL_MS = 450;
+const ISLAND_LYRICS_WIDTH = 310;
+const ISLAND_COMPACT_MAX = 760;
 
 // playerctld adalah proksi yang meneruskan pemutar lain; kalau ikut dibaca
 // setiap lagu akan muncul dua kali.
@@ -252,9 +257,11 @@ export class MediaIsland {
         this._active = null;
 
         this._shown = false;
+        this._expanded = false;
         this._autoHideAt = 0;
         this._leftAt = 0;
         this._lastPositionPoll = 0;
+        this._widthAnimId = 0;
 
         this._hoverWatch = 0;
         this._hoverStart = 0;
@@ -292,6 +299,12 @@ export class MediaIsland {
         this._discordFetchPending = false;
         this._discordFetchAgain = false;
         this._discordLastFetch = 0;
+
+        //: Status lirik dari service Python untuk panel kanan + mode compact.
+        this._lyricsState = null;
+        this._lyricsFetchPending = false;
+        this._lyricsFetchAgain = false;
+        this._lyricsLastFetch = 0;
 
         this._signalIds = [];
         this._settingsIds = [];
@@ -355,13 +368,68 @@ export class MediaIsland {
 
     // ------------------------------------------------------------------- UI
     _buildUi() {
-        this._island = makeBox(true, 'pt-media-island', {
+        // Wadah transparan; bentuk notch digambar sendiri lewat Cairo agar
+        // sudut atas kiri/kanan bisa cekung (concave) seperti MacBook notch.
+        this._island = new St.Widget({
+            layout_manager: new Clutter.BinLayout(),
+            style_class: 'pt-media-island',
             reactive: true,
             track_hover: true,
             visible: false,
             opacity: 0,
         });
         this._island.set_pivot_point(0.5, 0);
+
+        this._shapeArea = new St.DrawingArea({
+            style_class: 'pt-media-shape',
+            x_expand: true,
+            y_expand: true,
+        });
+        this._shapeArea.connect('repaint', area => this._drawIslandShape(area));
+        this._island.add_child(this._shapeArea);
+
+        this._contentBox = makeBox(true, 'pt-media-content', {
+            x_expand: true,
+            y_expand: true,
+        });
+        this._island.add_child(this._contentBox);
+
+        this._expandedRow = makeBox(false, 'pt-media-expanded', {
+            x_expand: true,
+            visible: false,
+        });
+        this._expandedRow.layout_manager.spacing = 16;
+        this._contentBox.add_child(this._expandedRow);
+
+        this._mediaCol = makeBox(true, 'pt-media-col', {
+            x_expand: true,
+        });
+        this._mediaCol.set_width(ISLAND_WIDTH - 32);
+        this._expandedRow.add_child(this._mediaCol);
+
+        this._compactBox = makeBox(false, 'pt-media-compact', {
+            x_expand: true,
+            visible: false,
+        });
+        this._compactLyric = new St.Label({
+            style_class: 'pt-media-compact-lyric',
+            text: '',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+        });
+        this._compactLyric.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._compactLyric.clutter_text.line_wrap = false;
+        this._compactBox.add_child(this._compactLyric);
+        this._contentBox.add_child(this._compactBox);
+
+        // Tab ada di atas: satu tab per pemutar MPRIS, ditambah tab jendela
+        // browser (aplikasi web) yang tidak diekspos MPRIS.
+        this._tabBar = makeBox(true, 'pt-media-tabs', {
+            visible: false,
+            x_expand: true,
+        });
+        this._tabBar.layout_manager.spacing = 6;
+        this._mediaCol.add_child(this._tabBar);
 
         const row = makeBox(false, 'pt-media-row', {
             x_expand: true,
@@ -442,7 +510,7 @@ export class MediaIsland {
         controls.add_child(this._next);
 
         row.add_child(controls);
-        this._island.add_child(row);
+        this._mediaCol.add_child(row);
 
         const progressRow = makeBox(false, 'pt-media-progress', {
             x_expand: true,
@@ -496,7 +564,7 @@ export class MediaIsland {
             y_align: Clutter.ActorAlign.CENTER,
         });
         progressRow.add_child(this._time);
-        this._island.add_child(progressRow);
+        this._mediaCol.add_child(progressRow);
         this._progressRow = progressRow;
 
         // Opsi opt-in berada di bawah seek bar dan membentang penuh.
@@ -531,20 +599,61 @@ export class MediaIsland {
         });
         this._discordButton.connect('clicked', () => this._selectDiscord());
         this._discordRow.add_child(this._discordButton);
-        this._island.add_child(this._discordRow);
+        this._mediaCol.add_child(this._discordRow);
 
-        // Tab ada di atas: satu tab per pemutar MPRIS, ditambah tab jendela
-        // browser (aplikasi web) yang tidak diekspos MPRIS. Dengan tab, dua
-        // sumber yang berbunyi bersamaan terlihat sekaligus.
-        // Baris tab disusun manual (bukan FlowLayout): FlowLayout melaporkan
-        // tinggi dua baris walau semua tab muat satu baris, sehingga muncul
-        // celah kosong di atas judul lagu.
-        this._tabBar = makeBox(true, 'pt-media-tabs', {
+        // Panel lirik di kanan pemutar saat island diperluas.
+        this._lyricsPanel = makeBox(false, 'pt-media-lyrics', {
             visible: false,
-            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
         });
-        this._tabBar.layout_manager.spacing = 6;
-        this._island.insert_child_at_index(this._tabBar, 0);
+        this._lyricsPanel.set_width(ISLAND_LYRICS_WIDTH);
+        const lyricsText = makeBox(true, 'pt-media-lyrics-text', {
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        lyricsText.layout_manager.spacing = 4;
+        this._lyricCurrent = new St.Label({
+            style_class: 'pt-media-lyric-current',
+            text: '',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+        });
+        this._lyricCurrent.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._lyricCurrent.clutter_text.line_wrap = false;
+        lyricsText.add_child(this._lyricCurrent);
+        this._lyricNext = new St.Label({
+            style_class: 'pt-media-lyric-next',
+            text: '',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+        });
+        this._lyricNext.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._lyricNext.clutter_text.line_wrap = false;
+        lyricsText.add_child(this._lyricNext);
+        this._lyricsPanel.add_child(lyricsText);
+
+        this._lyricsOpenIcon = new St.Icon({
+            icon_name: 'window-new-symbolic',
+            icon_size: 14,
+        });
+        this._lyricsOpenButton = this._makeButton(
+            'pt-media-lyric-open', this._lyricsOpenIcon,
+            () => this._openLyricsWindow());
+        this._lyricsPanel.add_child(this._lyricsOpenButton);
+        this._expandedRow.add_child(this._lyricsPanel);
+
+        try {
+            this._island.connect('notify::height', () => {
+                if (this._shapeArea)
+                    this._shapeArea.queue_repaint();
+            });
+            this._island.connect('notify::width', () => {
+                if (this._shapeArea)
+                    this._shapeArea.queue_repaint();
+            });
+        } catch (e) {
+            // Sinyal ukuran tidak tersedia di versi lama; repaint manual.
+        }
 
         Main.layoutManager.addChrome(this._island, {
             affectsInputRegion: true,
@@ -552,6 +661,37 @@ export class MediaIsland {
             trackFullscreen: false,
         });
         this._positionIsland();
+    }
+
+    _drawIslandShape(area) {
+        const cr = area.get_context();
+        const width = area.width;
+        const height = area.height;
+        if (width <= 0 || height <= 0)
+            return;
+
+        const rBottom = Math.min(30, width / 2, height / 2);
+        const rTop = Math.min(18, width / 5, height / 3);
+
+        cr.newPath();
+        cr.moveTo(rTop, 0);
+        cr.lineTo(width - rTop, 0);
+        // Sudut atas cekung (concave) seperti notch MacBook.
+        cr.quadraticCurveTo(width, 0, width, rTop);
+        cr.lineTo(width, height - rBottom);
+        cr.arc(width - rBottom, height - rBottom, rBottom, 0, Math.PI / 2);
+        cr.lineTo(rBottom, height);
+        cr.arc(rBottom, height - rBottom, rBottom, Math.PI / 2, Math.PI);
+        cr.lineTo(0, rTop);
+        cr.quadraticCurveTo(0, 0, rTop, 0);
+        cr.closePath();
+
+        // Warna solid, tanpa gradasi.
+        cr.setSourceRGBA(8 / 255, 8 / 255, 12 / 255, 0.97);
+        cr.fillPreserve();
+        cr.setSourceRGBA(1, 1, 1, 0.07);
+        cr.setLineWidth(1);
+        cr.stroke();
     }
 
     _makeButton(styleClass, icon, handler) {
@@ -620,18 +760,23 @@ export class MediaIsland {
             return GLib.SOURCE_REMOVE;
 
         const now = nowMs();
-        // Posisi pointer ikut dicatat saat log detail aktif: di shell bersarang
-        // gerakan relatif tidak dijepit ke tepi layar, jadi skrip perekaman GIF
-        // perlu membaca posisi sebenarnya sebelum menggeser pointer.
         if (DEBUG) {
             const [px, py] = global.get_pointer();
             debug('pointer', px, py);
         }
-        if (this.enabled && !this._shown && !Main.sessionMode.isLocked &&
-            !Main.overview.visible) {
+        if (this.enabled)
+            this._fetchLyricsState();
+
+        if (this.enabled && !this._expanded &&
+            !Main.sessionMode.isLocked && !Main.overview.visible) {
             const [x, y, mods] = global.get_pointer();
             const dragging = !!(mods & Clutter.ModifierType.BUTTON1_MASK);
-            if (!dragging && this._inHotZone(x, y) && this._hasPlaying()) {
+            const eligible = this._shown
+                ? this._hasVisiblePlayer()
+                : this._hasPlaying();
+            const overIsland = this._shown && this._pointerInIsland();
+            if (!dragging && eligible &&
+                (this._inHotZone(x, y) || overIsland)) {
                 const moved = this._hoverStart > 0 &&
                     (Math.abs(x - this._hoverX) > HOVER_MOVE_TOLERANCE ||
                      Math.abs(y - this._hoverY) > HOVER_MOVE_TOLERANCE);
@@ -672,8 +817,6 @@ export class MediaIsland {
         if (!panel || !monitor || !panel.visible || panel.height <= 0)
             return false;
         const [, py] = panel.get_transformed_position();
-        // Saat shell baru mulai panel belum di-layout (NaN). Asumsikan
-        // panel standar di atas; posisi sebenarnya dibaca lagi saat show.
         if (isNaN(py))
             return true;
         return py <= monitor.y + 2;
@@ -684,9 +827,6 @@ export class MediaIsland {
         if (!monitor)
             return false;
         const center = monitor.x + monitor.width / 2;
-        // Kalau panel di atas, seluruh tinggi panel ikut dihitung: orang
-        // berhenti di atas jam, bukan di piksel paling atas. Kalau panel
-        // dipindah ke bawah (Zorin), pakai pita tipis di tepi atas layar.
         const panelHeight = Main.panel?.height ?? 0;
         const height = this._panelAtTop()
             ? Math.max(panelHeight + 4, HOT_MIN_HEIGHT)
@@ -704,27 +844,63 @@ export class MediaIsland {
             y >= iy && y <= iy + this._island.height;
     }
 
-    _positionIsland() {
+    _lyricsPanelShouldShow() {
+        const state = this._lyricsState;
+        return Boolean(
+            state?.enabled && !state?.detached &&
+            this._activeTab?.kind === 'player'
+        );
+    }
+
+    _compactLyricText() {
+        const state = this._lyricsState;
+        if (!state?.enabled || state.detached || !state.hasLyrics)
+            return '';
+        return String(state.current || '').trim();
+    }
+
+    _targetIslandWidth() {
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!monitor)
+            return ISLAND_WIDTH;
+        const base = Math.round(Math.min(ISLAND_WIDTH,
+            Math.max(ISLAND_MIN_WIDTH, monitor.width - 40)));
+        if (this._expanded) {
+            if (this._lyricsPanelShouldShow()) {
+                const wide = base + ISLAND_LYRICS_WIDTH + 36;
+                return Math.round(Math.min(monitor.width - 64, wide));
+            }
+            return base;
+        }
+        const text = this._compactLyricText();
+        if (!text)
+            return base;
+        const desired = Math.max(260, 170 + text.length * 7);
+        return Math.round(Math.min(ISLAND_COMPACT_MAX,
+            monitor.width - 120, desired));
+    }
+
+    _positionWithWidth(width) {
         if (!this._island)
             return;
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor)
             return;
-
-        const width = Math.round(Math.min(ISLAND_WIDTH,
-            Math.max(ISLAND_MIN_WIDTH, monitor.width - 40)));
-        if (this._island.width !== width)
-            this._island.set_width(width);
+        const clamped = Math.round(Math.max(180,
+            Math.min(monitor.width - 24, width)));
+        if (this._island.width !== clamped)
+            this._island.set_width(clamped);
 
         const panelHeight = Main.panel?.height ?? 0;
         const panelAtTop = this._panelAtTop();
-        const x = monitor.x + Math.round((monitor.width - width) / 2);
-        // Panel di atas: menempel di bawah panel. Panel di bawah (Zorin):
-        // menempel langsung ke tepi atas layar seperti tetesan air.
+        const x = monitor.x + Math.round((monitor.width - clamped) / 2);
         const y = panelAtTop
             ? monitor.y + panelHeight + ISLAND_MARGIN_TOP
             : monitor.y + ISLAND_MARGIN_TOP;
         this._island.set_position(x, y);
+        if (this._shapeArea)
+            this._shapeArea.queue_repaint();
+
         const geoKey = `${x},${y},${panelAtTop},${panelHeight}`;
         if (this._geoKey !== geoKey) {
             this._geoKey = geoKey;
@@ -737,64 +913,216 @@ export class MediaIsland {
         }
     }
 
+    _positionIsland() {
+        this._positionWithWidth(this._targetIslandWidth());
+    }
+
+    _animateIslandWidth(target, duration = 320) {
+        if (!this._island)
+            return;
+        if (this._widthAnimId) {
+            GLib.source_remove(this._widthAnimId);
+            this._widthAnimId = 0;
+        }
+        const from = this._island.width || target;
+        if (!this._shown || duration <= 0 || Math.abs(from - target) < 1) {
+            this._positionWithWidth(target);
+            return;
+        }
+        const start = nowMs();
+        const step = () => {
+            this._widthAnimId = 0;
+            if (this._destroyed || !this._island)
+                return GLib.SOURCE_REMOVE;
+            const t = clamp((nowMs() - start) / duration, 0, 1);
+            const eased = 1 - Math.pow(1 - t, 3);
+            this._positionWithWidth(from + (target - from) * eased);
+            if (t < 1) {
+                this._widthAnimId = GLib.timeout_add(
+                    GLib.PRIORITY_DEFAULT, 16, step);
+            }
+            return GLib.SOURCE_REMOVE;
+        };
+        this._widthAnimId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT, 16, step);
+    }
+
+    _updateLyricsUi() {
+        if (!this._expandedRow || this._destroyed)
+            return;
+        const state = this._lyricsState;
+        const panelVisible = this._lyricsPanelShouldShow();
+        const expanded = Boolean(this._shown && this._expanded);
+        const compactText = this._compactLyricText();
+
+        if (panelVisible) {
+            const current = String(
+                state?.current || state?.status || '').trim();
+            const next = String(state?.next || '').trim();
+            this._lyricCurrent.text = current || 'Lirik tidak tersedia';
+            this._lyricNext.text = next;
+            this._lyricNext.visible = Boolean(next);
+        }
+        if (this._compactLyric.text !== compactText)
+            this._compactLyric.text = compactText;
+
+        this._expandedRow.visible = expanded;
+        this._lyricsPanel.visible = Boolean(expanded && panelVisible);
+        this._compactBox.visible = Boolean(
+            this._shown && !expanded && compactText);
+    }
+
+    _enterCompact() {
+        if (this._destroyed || !this._island || !this.enabled)
+            return;
+        if (Main.sessionMode.isLocked || Main.overview.visible)
+            return;
+        if (!this._hasVisiblePlayer() || !this._compactLyricText())
+            return;
+        this._shown = true;
+        this._expanded = false;
+        this._autoHideAt = 0;
+        this._leftAt = 0;
+        this._island.remove_all_transitions();
+        this._island.visible = true;
+        this._island.opacity = 255;
+        this._updateLyricsUi();
+        this._positionWithWidth(this._targetIslandWidth());
+        this._island.set_scale(0.94, 0.9);
+        this._island.ease({
+            scale_x: 1,
+            scale_y: 1,
+            duration: 240,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+        });
+        console.log('[powertools-media] compact lirik');
+    }
+
+    _syncLayout(animate = true) {
+        if (!this._island)
+            return;
+        const state = this._lyricsState;
+        const compactText = this._compactLyricText();
+        const wantCompact = Boolean(
+            compactText && state?.enabled && !state?.detached &&
+            this._hasVisiblePlayer());
+        if (!this._expanded) {
+            if (wantCompact && !this._shown) {
+                this._enterCompact();
+                return;
+            }
+            if (this._shown && !wantCompact) {
+                this._hide();
+                return;
+            }
+            if (!this._shown)
+                return;
+        }
+        const target = this._targetIslandWidth();
+        const panelWas = this._lyricsPanel?.visible;
+        this._updateLyricsUi();
+        const panelNow = this._lyricsPanel?.visible;
+        if (animate && this._shown)
+            this._animateIslandWidth(target, panelWas !== panelNow ? 360 : 280);
+        else
+            this._positionWithWidth(target);
+        if (this._shapeArea)
+            this._shapeArea.queue_repaint();
+    }
+
     // ------------------------------------------------------------- tampil/hide
     _show(reason) {
         if (this._destroyed || !this.enabled)
             return;
         if (Main.sessionMode.isLocked || Main.overview.visible)
             return;
-        if (reason === 'hover' && !this._hasPlaying())
+        if (reason === 'hover' && !this._hasPlaying() && !this._shown)
             return;
         if (!this._hasVisiblePlayer())
             return;
 
         const now = nowMs();
+        const firstShow = !this._shown;
+        const wasExpanded = this._expanded;
+        if (!firstShow)
+            this._expanded = true;
         this._refresh(true);
-
-        if (this._shown) {
-            if (reason === 'change')
-                this._autoHideAt = now + this.popupMs;
+        if (!this._hasVisiblePlayer())
             return;
-        }
 
         this._shown = true;
-        this._autoHideAt = reason === 'change' ? now + this.popupMs : 0;
+        this._expanded = true;
         this._leftAt = 0;
-        this._island.remove_all_transitions();
-        // Tampil dengan opasitas penuh sejak frame pertama; hanya skala yang
-        // dianimasikan. Animasi opacity dari 0 sempat membuat kedipan satu
-        // frame pada St/Clutter.
-        this._island.opacity = 255;
-        this._island.set_scale(0.9, 0.7);
-        this._positionIsland();
-        this._island.visible = true;
-        // Tetesan air: tumbuh ke bawah tanpa overshoot.
-        this._island.ease({
-            scale_x: 1,
-            scale_y: 1,
-            duration: 220,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-        });
-        this._startUiTimer();
-        console.log('[powertools-media] tampil:', reason,
-            this._activeTab?.label ?? '-');
+
+        if (firstShow) {
+            this._island.remove_all_transitions();
+            this._island.opacity = 255;
+            this._island.set_scale(0.88, 0.58);
+            this._island.visible = true;
+            this._updateLyricsUi();
+            const target = this._targetIslandWidth();
+            this._positionWithWidth(Math.min(
+                target, Math.max(ISLAND_MIN_WIDTH, Math.round(target * 0.55))));
+            this._island.ease({
+                scale_x: 1,
+                scale_y: 1,
+                duration: 360,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            });
+            this._animateIslandWidth(target, 440);
+            this._startUiTimer();
+            console.log('[powertools-media] tampil:', reason,
+                this._activeTab?.label ?? '-');
+        } else if (!wasExpanded) {
+            this._syncLayout(true);
+            this._startUiTimer();
+            console.log('[powertools-media] expand:', reason,
+                this._activeTab?.label ?? '-');
+        } else {
+            this._syncLayout(true);
+        }
+
+        this._autoHideAt = reason === 'change' ? now + this.popupMs : 0;
+    }
+
+    _collapse() {
+        if (!this._shown || !this._expanded)
+            return;
+        if (!this._compactLyricText()) {
+            this._hide();
+            return;
+        }
+        this._expanded = false;
+        this._autoHideAt = 0;
+        this._leftAt = 0;
+        this._dragging = false;
+        this._stopUiTimer();
+        this._cancelHover();
+        this._syncLayout(true);
+        console.log('[powertools-media] minimize lirik');
     }
 
     _hide() {
         if (!this._shown || !this._island)
             return;
         this._shown = false;
+        this._expanded = false;
         this._autoHideAt = 0;
         this._leftAt = 0;
         this._dragging = false;
         this._stopUiTimer();
         this._cancelHover();
+        if (this._widthAnimId) {
+            GLib.source_remove(this._widthAnimId);
+            this._widthAnimId = 0;
+        }
+        this._updateLyricsUi();
         this._island.remove_all_transitions();
         this._island.ease({
             opacity: 0,
-            scale_x: 0.9,
-            scale_y: 0.72,
-            duration: 170,
+            scale_x: 0.88,
+            scale_y: 0.62,
+            duration: 220,
             mode: Clutter.AnimationMode.EASE_IN_QUAD,
             onComplete: () => {
                 if (this._shown || !this._island)
@@ -823,7 +1151,7 @@ export class MediaIsland {
 
     _tick() {
         this._uiTimer = 0;
-        if (!this._shown)
+        if (!this._shown || !this._expanded)
             return GLib.SOURCE_REMOVE;
 
         if (!this.enabled || Main.sessionMode.isLocked ||
@@ -835,12 +1163,13 @@ export class MediaIsland {
         this._updateProgress();
         this._pollPosition();
         this._fetchDiscordState();
+        this._fetchLyricsState();
 
         const now = nowMs();
-        // Jendela tidak memberi sinyal saat dibuka/ditutup, jadi daftar tab
-        // diperiksa berkala: aplikasi web yang baru dibuka ikut muncul.
         if (now - this._lastTabsAt >= WINDOW_SCAN_MS)
             this._refresh();
+        if (!this._shown || !this._expanded)
+            return GLib.SOURCE_REMOVE;
 
         const [x, y] = global.get_pointer();
         const keep = this._dragging || this._pointerInIsland() ||
@@ -853,8 +1182,10 @@ export class MediaIsland {
             if (!this._leftAt)
                 this._leftAt = now;
             const deadlineReached = !this._autoHideAt || now >= this._autoHideAt;
-            if (now - this._leftAt >= HIDE_GRACE_MS && deadlineReached)
-                this._hide();
+            if (now - this._leftAt >= HIDE_GRACE_MS && deadlineReached) {
+                this._collapse();
+                return GLib.SOURCE_REMOVE;
+            }
         }
 
         this._uiTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TICK_MS,
@@ -1025,12 +1356,17 @@ export class MediaIsland {
 
         this._activeTab = tab;
         this._active = tab.kind === 'player' ? tab.player : null;
-        if (force)
+        if (force) {
             this._fetchDiscordState(true);
-        else
+            this._fetchLyricsState(true);
+        } else {
             this._fetchDiscordState();
+            this._fetchLyricsState();
+        }
         if (force || (this._shown && changed))
             this._render(tabs, tab);
+        if (this._shown)
+            this._syncLayout(true);
     }
 
     _selectTab(key) {
@@ -1043,6 +1379,86 @@ export class MediaIsland {
                 this._refresh(true);
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    // ------------------------------------------------------------- Lyrics
+    _fetchLyricsState(force = false) {
+        if (this._destroyed || !Gio.DBus.session)
+            return;
+        if (this._lyricsFetchPending) {
+            if (force)
+                this._lyricsFetchAgain = true;
+            return;
+        }
+        const now = nowMs();
+        if (!force && now - this._lyricsLastFetch < LYRICS_POLL_MS)
+            return;
+        this._lyricsFetchPending = true;
+        this._lyricsLastFetch = now;
+        try {
+            Gio.DBus.session.call(
+                APP_ID,
+                LYRICS_PATH,
+                LYRICS_IFACE,
+                'GetLyricsState',
+                null,
+                null,
+                Gio.DBusCallFlags.NONE,
+                800,
+                null,
+                (bus, result) => {
+                    this._lyricsFetchPending = false;
+                    if (this._destroyed)
+                        return;
+                    try {
+                        const [raw] = unpack(bus.call_finish(result), ['']);
+                        const data = JSON.parse(String(raw || '{}'));
+                        this._lyricsState = data && typeof data === 'object'
+                            ? data
+                            : null;
+                    } catch (e) {
+                        debug('status lirik gagal:', e.message);
+                        this._lyricsState = null;
+                    }
+                    if (this._lyricsFetchAgain) {
+                        this._lyricsFetchAgain = false;
+                        this._fetchLyricsState(true);
+                        return;
+                    }
+                    this._syncLayout(true);
+                });
+        } catch (e) {
+            this._lyricsFetchPending = false;
+            debug('status lirik gagal:', e.message);
+        }
+    }
+
+    _openLyricsWindow() {
+        if (!Gio.DBus.session)
+            return;
+        try {
+            Gio.DBus.session.call(
+                APP_ID,
+                LYRICS_PATH,
+                LYRICS_IFACE,
+                'OpenLyricsWindow',
+                null,
+                null,
+                Gio.DBusCallFlags.NONE,
+                1200,
+                null,
+                (bus, result) => {
+                    try {
+                        bus.call_finish(result);
+                    } catch (e) {
+                        debug('OpenLyricsWindow gagal:', e.message);
+                        return;
+                    }
+                    this._fetchLyricsState(true);
+                });
+        } catch (e) {
+            debug('OpenLyricsWindow gagal:', e.message);
+        }
     }
 
     // ------------------------------------------------- Listening to Discord
@@ -1239,6 +1655,7 @@ export class MediaIsland {
         this._setCover(metadata.artUrl, artKey);
         this._updateProgress();
         this._applyDiscordUi();
+        this._updateLyricsUi();
     }
 
     // Tab jendela: MPRIS tidak melaporkan posisi, durasi, atau kontrol untuk
@@ -1255,6 +1672,7 @@ export class MediaIsland {
         this._time.text = '';
         this._setCover('');
         this._applyDiscordUi();
+        this._updateLyricsUi();
     }
 
     // Lebar tab diperkirakan dari panjang label, bukan diukur: label selalu
@@ -1276,7 +1694,8 @@ export class MediaIsland {
             totals[tab.label] = (totals[tab.label] ?? 0) + 1;
         const seen = {};
 
-        const available = Math.max(120, (this._island.width || ISLAND_WIDTH) - 32);
+        const mediaWidth = this._mediaCol?.width || (ISLAND_WIDTH - 32);
+        const available = Math.max(120, mediaWidth);
         const spacing = 6;
         let row = makeBox(false, null, {x_expand: true});
         row.layout_manager.spacing = spacing;
@@ -1777,6 +2196,12 @@ export class MediaIsland {
         if (urlChanged)
             this._artAppliedStat = '';
 
+        try {
+            this._cover.set_style('');
+        } catch (e) {
+            // Abaikan.
+        }
+        this._coverIcon.visible = true;
         this._coverIcon.gicon = null;
         this._coverIcon.icon_name = 'audio-x-generic-symbolic';
         this._coverIcon.icon_size = 24;
@@ -1841,24 +2266,50 @@ export class MediaIsland {
     _applyArt(file, token, stat = '') {
         if (token !== this._artToken || !this._coverIcon)
             return;
-        let gicon = null;
-        try {
-            // BytesIcon membawa isi baru: FileIcon dengan path temp yang sama
-            // bisa memakai cache pixbuf sehingga cover tampil satu lagu telat.
-            const [, contents] = file.load_contents(null);
-            if (contents && contents.length > 0)
-                gicon = new Gio.BytesIcon({
-                    bytes: GLib.Bytes.new(contents),
-                });
-        } catch (e) {
-            gicon = null;
-        }
-        if (!gicon)
-            gicon = new Gio.FileIcon({file});
         this._artAppliedStat = stat || this._artFileStat(file);
+        let contents = null;
+        try {
+            const [, data] = file.load_contents(null);
+            if (data && data.length > 0)
+                contents = data;
+        } catch (e) {
+            contents = null;
+        }
+        if (contents) {
+            // Simpan salinan ber-hash agar URL CSS selalu unik untuk cover
+            // baru (termasuk saat Chromium menimpa berkas temp yang sama).
+            const key = `${this._artUrl}|${this._artAppliedStat}|${contents.length}`;
+            const cached = this._cacheFileFor(key);
+            if (!cached.query_exists(null)) {
+                try {
+                    this._writeCache(cached, contents);
+                } catch (e) {
+                    // Tetap coba berkas asli di bawah.
+                }
+            }
+            const target = cached.query_exists(null) ? cached : file;
+            try {
+                const uri = target.get_uri();
+                this._cover.set_style(
+                    `background-image: url("${uri}"); ` +
+                    'background-size: cover; background-position: center;');
+                this._coverIcon.visible = false;
+                if (typeof this._cover.queue_redraw === 'function')
+                    this._cover.queue_redraw();
+                return;
+            } catch (e) {
+                // Jatuh ke ikon biasa kalau style gagal dipasang.
+            }
+        }
+        try {
+            this._cover.set_style('');
+        } catch (e) {
+            // Abaikan.
+        }
+        this._coverIcon.visible = true;
         this._coverIcon.icon_name = null;
         this._coverIcon.icon_size = 52;
-        this._coverIcon.gicon = gicon;
+        this._coverIcon.gicon = new Gio.FileIcon({file});
     }
 
     _artFromData(url, token) {
@@ -2023,6 +2474,10 @@ export class MediaIsland {
             this._hoverWatch = 0;
         }
         this._stopUiTimer();
+        if (this._widthAnimId) {
+            GLib.source_remove(this._widthAnimId);
+            this._widthAnimId = 0;
+        }
         if (this._pruneId) {
             GLib.source_remove(this._pruneId);
             this._pruneId = 0;

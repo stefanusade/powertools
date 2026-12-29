@@ -438,5 +438,64 @@ class RefreshTests(unittest.TestCase):
         self.assertIn("tidak bisa dihubungi", window._status.get_label())
 
 
+@unittest.skipUnless(GTK_READY, "GTK 4 tidak tersedia")
+class IslandLyricsTests(unittest.TestCase):
+    class Track:
+        def __init__(self):
+            self.key = "spotify:island"
+            self.title = "Lagu Island"
+            self.artist = "Artis"
+            self.album = ""
+            self.length_us = 200_000_000
+            self.playing = True
+            self.owner = "org.mpris.MediaPlayer2.spotify"
+            self.source = "spotify"
+
+    def _lyrics(self):
+        return lyrics.Lyrics(
+            track="Lagu Island", artist="Artis",
+            synced=[
+                lyrics.LyricLine(1.0, "Baris pertama"),
+                lyrics.LyricLine(5.0, "Baris kedua"),
+                lyrics.LyricLine(9.0, "Baris ketiga"),
+            ],
+        )
+
+    def test_island_state_mengikuti_baris_aktif(self):
+        window = _make_window(self)
+        window._track = self.Track()
+        window._track_key = "spotify:island"
+        window._lyrics = self._lyrics()
+        window._render_lyrics(window._lyrics)
+        window.set_position(6.0, True)
+
+        state = window.island_state()
+        self.assertEqual(state["current"], "Baris kedua")
+        self.assertEqual(state["next"], "Baris ketiga")
+        self.assertTrue(state["hasLyrics"])
+
+    def test_island_state_menampilkan_status_saat_mencari(self):
+        window = _make_window(self)
+        window._track = self.Track()
+        window._title.set_label("Lagu Island")
+        window._set_status("Mencari lirik…")
+        state = window.island_state()
+        self.assertEqual(state["current"], "Mencari lirik…")
+        self.assertEqual(state["next"], "")
+
+    def test_tombol_kembali_ke_island(self):
+        window = _make_window(self)
+        calls = []
+
+        class App:
+            def return_lyrics_to_island(self):
+                calls.append(True)
+                return True
+
+        window._app = App()
+        window._return_button.emit("clicked")
+        self.assertEqual(calls, [True])
+
+
 if __name__ == "__main__":
     unittest.main()

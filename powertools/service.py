@@ -62,6 +62,22 @@ DISCORD_BUS_XML = """
 </node>
 """
 
+LYRICS_BUS_XML = """
+<node>
+  <interface name="io.github.powertools.App.Lyrics">
+    <method name="GetLyricsState">
+      <arg type="s" direction="out" name="state"/>
+    </method>
+    <method name="OpenLyricsWindow">
+      <arg type="b" direction="out" name="ok"/>
+    </method>
+    <method name="ReturnLyricsToIsland">
+      <arg type="b" direction="out" name="ok"/>
+    </method>
+  </interface>
+</node>
+"""
+
 
 def _is_video(track) -> bool:
     """True kalau track ini video (YouTube/Netflix), bukan lagu.
@@ -105,6 +121,9 @@ class PowerToolsApp(Gtk.Application):
         self._lyrics_video = None
         self._lyrics_position = 0.0
         self._lyrics_playing = False
+        self._lyrics_detached = False
+        self._lyrics_dbus_connection: Gio.DBusConnection | None = None
+        self._lyrics_dbus_id = 0
         self._discord: DiscordPresence | None = None
         self._discord_track = None
         self._discord_position = 0.0
@@ -163,9 +182,11 @@ class PowerToolsApp(Gtk.Application):
 
         self._watch_config()
         self._register_discord_bus()
+        self._register_lyrics_bus()
 
     def do_shutdown(self) -> None:
         self._shutting_down = True
+        self._unregister_lyrics_bus()
         self._unregister_discord_bus()
         if self._poller is not None:
             self._poller.stop()
@@ -319,6 +340,7 @@ class PowerToolsApp(Gtk.Application):
     def _ensure_lyrics_window(self) -> LyricsWindow:
         if self._lyrics_window is None:
             window = LyricsWindow(self, self.cfg)
+            window.set_fetch_when_hidden(True)
             window.set_track(self._lyrics_track)
             if self._lyrics_video is not None:
                 # Video sedang diputar: tampilkan statusnya, tetapi jangan
@@ -329,6 +351,7 @@ class PowerToolsApp(Gtk.Application):
         return self._lyrics_window
 
     def _show_lyrics(self, focus: bool = True) -> None:
+        self._lyrics_detached = True
         window = self._ensure_lyrics_window()
         window.show_window(focus=focus)
 
@@ -338,6 +361,8 @@ class PowerToolsApp(Gtk.Application):
         return self._settings_window
 
     def window_hidden(self, window: Gtk.Window) -> None:
+        if window is self._lyrics_window:
+            self._lyrics_detached = False
         if self.cfg.get("resident", True) and self.cfg.any_module_enabled():
             return
         GLib.idle_add(self._destroy_window, window)
@@ -578,6 +603,7 @@ class PowerToolsApp(Gtk.Application):
         self._lyrics_video = None
         self._lyrics_position = 0.0
         self._lyrics_playing = False
+        self._lyrics_detached = False
         if self._lyrics_window is not None:
             window = self._lyrics_window
             self._lyrics_window = None
@@ -620,7 +646,13 @@ class PowerToolsApp(Gtk.Application):
             return
         self._lyrics_video = None
         self._lyrics_track = track
-        if self._lyrics_window is not None:
+        if track is not None and self.cfg.module_enabled("lyrics"):
+            # Jendela lirik boleh tetap tersembunyi: dynamic island juga
+            # membutuhkan baris lirik aktif dari mesin yang sama.
+            self._ensure_lyrics_window()
+            if self._lyrics_window is not None:
+                self._lyrics_window.set_track(track)
+        elif self._lyrics_window is not None:
             self._lyrics_window.set_track(track)
         if track is None or not self.cfg.module_enabled("lyrics"):
             return
@@ -913,6 +945,120 @@ class PowerToolsApp(Gtk.Application):
             try:
                 invocation.return_dbus_error(
                     f"{config.DISCORD_BUS_IFACE}.Error", str(exc)
+                )
+            except Exception:
+                pass
+
+    # ------------------------------------------------------- Lyrics D-Bus/API
+    def lyrics_state(self) -> dict:
+        """Status lirik untuk dynamic island (baris aktif + berikutnya)."""
+        enabled = bool(self.cfg.module_enabled("lyrics"))
+        window = self._lyrics_window
+        if window is not None:
+            state = window.island_state()
+        else:
+            track = self._lyrics_track
+            state = {
+                "current": "Mencari lirik…" if track is not None else "",
+                "next": "",
+                "title": str(getattr(track, "title", "") or ""),
+                "artist": str(getattr(track, "artist", "") or ""),
+                "status": "",
+                "trackKey": str(getattr(track, "key", "") or ""),
+                "hasLyrics": False,
+                "video": self._lyrics_video is not None,
+                "position": float(self._lyrics_position),
+            }
+        state.update(
+            {
+                "enabled": enabled,
+                "detached": bool(self._lyrics_detached),
+                "windowVisible": bool(
+                    window is not None and window.get_visible()
+                ),
+            }
+        )
+        return state
+
+    def return_lyrics_to_island(self) -> bool:
+        """Sembunyikan jendela lirik dan kembalikan lirik ke island."""
+        self._lyrics_detached = False
+        window = self._lyrics_window
+        if window is not None and window.get_visible():
+            window.hide_window()
+        return True
+
+    def _register_lyrics_bus(self) -> None:
+        if self._lyrics_dbus_id:
+            return
+        try:
+            connection = self.get_dbus_connection()
+        except Exception:
+            connection = None
+        if connection is None:
+            connection = session_bus()
+        if connection is None:
+            return
+        try:
+            node = Gio.DBusNodeInfo.new_for_xml(LYRICS_BUS_XML)
+            interface = node.lookup_interface(config.LYRICS_BUS_IFACE)
+            self._lyrics_dbus_id = connection.register_object(
+                config.LYRICS_BUS_PATH,
+                interface,
+                self._on_lyrics_bus_call,
+                None,
+                None,
+            )
+            self._lyrics_dbus_connection = connection
+        except Exception:
+            self._lyrics_dbus_connection = None
+            self._lyrics_dbus_id = 0
+
+    def _unregister_lyrics_bus(self) -> None:
+        connection = self._lyrics_dbus_connection
+        object_id = self._lyrics_dbus_id
+        self._lyrics_dbus_connection = None
+        self._lyrics_dbus_id = 0
+        if connection is None or not object_id:
+            return
+        try:
+            connection.unregister_object(object_id)
+        except Exception:
+            pass
+
+    def _on_lyrics_bus_call(
+        self,
+        _connection,
+        _sender,
+        _object_path,
+        _interface_name,
+        method_name,
+        _parameters,
+        invocation,
+    ) -> None:
+        try:
+            if method_name == "GetLyricsState":
+                payload = json.dumps(self.lyrics_state(), ensure_ascii=False)
+                invocation.return_value(GLib.Variant("(s)", (payload,)))
+            elif method_name == "OpenLyricsWindow":
+                ok = bool(self.cfg.module_enabled("lyrics"))
+                if ok:
+                    self._show_lyrics(focus=True)
+                invocation.return_value(GLib.Variant("(b)", (ok,)))
+            elif method_name == "ReturnLyricsToIsland":
+                ok = bool(self.cfg.module_enabled("lyrics"))
+                if ok:
+                    self.return_lyrics_to_island()
+                invocation.return_value(GLib.Variant("(b)", (ok,)))
+            else:
+                invocation.return_dbus_error(
+                    config.LYRICS_BUS_IFACE,
+                    f"metode tidak dikenal: {method_name}",
+                )
+        except Exception as exc:
+            try:
+                invocation.return_dbus_error(
+                    f"{config.LYRICS_BUS_IFACE}.Error", str(exc)
                 )
             except Exception:
                 pass

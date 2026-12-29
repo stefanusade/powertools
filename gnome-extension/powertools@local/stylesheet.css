@@ -4,23 +4,78 @@
  * ekstensi aktif dan dilepas lagi saat ekstensi dimatikan.
  */
 
-/* Menempel di bawah panel seperti tetesan air: sisi atas datar menyatu
- * dengan panel, sisi bawah bulat dan berat, dengan gradasi gelap ke bawah.
+/* Bentuk notch digambar Cairo di media.js (solid, sudut atas cekung);
+ * kelas ini hanya transparan agar kontainer tidak menimpa bentuk itu.
  */
 .pt-media-island {
-    background-gradient-direction: vertical;
-    background-gradient-start: rgba(34, 34, 41, 0.97);
-    background-gradient-end: rgba(9, 9, 12, 0.98);
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    border-top-width: 0;
-    border-radius: 0 0 32px 32px;
-    padding: 9px 16px 14px 16px;
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
     color: #f7f7fa;
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+}
+
+.pt-media-content {
+    padding: 0;
+}
+
+.pt-media-expanded {
+    padding: 10px 16px 14px 16px;
+}
+
+.pt-media-compact {
+    padding: 8px 20px;
+}
+
+.pt-media-compact-lyric {
+    font-size: 12px;
+    font-weight: 600;
+    color: #ffffff;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+.pt-media-lyrics {
+    padding-left: 16px;
+    border-left: 1px solid rgba(255, 255, 255, 0.10);
+    min-height: 72px;
+}
+
+.pt-media-lyric-current {
+    font-size: 13px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.pt-media-lyric-next {
+    font-size: 10.5px;
+    color: rgba(255, 255, 255, 0.52);
+}
+
+.pt-media-lyric-open {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: none;
+    border-radius: 99px;
+    background-color: transparent;
+    color: rgba(255, 255, 255, 0.68);
+    box-shadow: none;
+    background-image: none;
+}
+
+.pt-media-lyric-open:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+.pt-media-lyric-open:active {
+    background-color: rgba(255, 255, 255, 0.24);
 }
 
 .pt-media-cover {
     background-color: rgba(255, 255, 255, 0.08);
+    background-size: cover;
+    background-position: center;
     border: 1px solid rgba(255, 255, 255, 0.10);
     border-radius: 14px;
 }
