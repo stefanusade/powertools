@@ -36,9 +36,9 @@ const DISCORD_POLL_MS = 1000;
 const LYRICS_PATH = '/io/github/powertools/App/Lyrics';
 const LYRICS_IFACE = 'io.github.powertools.App.Lyrics';
 const LYRICS_POLL_MS = 450;
-const ISLAND_LYRICS_WIDTH = 380;
+const ISLAND_LYRICS_WIDTH = 500;
 const ISLAND_COMPACT_MAX = 760;
-const MEDIA_COL_WIDTH = 300;
+const MEDIA_COL_WIDTH = 240;
 const BLUETOOTH_POLL_MS = 5000;
 
 // playerctld adalah proksi yang meneruskan pemutar lain; kalau ikut dibaca
@@ -55,7 +55,7 @@ const HIDE_GRACE_MS = 700;
 const MAX_ART_BYTES = 6 * 1024 * 1024;
 const ART_MAX_AGE_DAYS = 30;
 
-const ISLAND_WIDTH = 348;
+const ISLAND_WIDTH = 288;
 const ISLAND_EXPANDED_PAD_X = 48;
 const ISLAND_COMPACT_PAD_X = 52;
 const ISLAND_COMPACT_MIN = 190;
@@ -628,11 +628,11 @@ export class MediaIsland {
             x_expand: true,
             x_align: Clutter.ActorAlign.START,
         });
-        this._discordRow.layout_manager.spacing = 8;
+        this._discordRow.layout_manager.spacing = 6;
 
         this._pinIcon = new St.Icon({
             icon_name: 'view-pin-symbolic',
-            icon_size: 14,
+            icon_size: 12,
         });
         this._pinButton = this._makeButton(
             'pt-media-pin', this._pinIcon, () => this._togglePinned());
@@ -646,7 +646,7 @@ export class MediaIsland {
         });
         this._discordIcon = new St.Icon({
             gicon: this._discordIconOff,
-            icon_size: 14,
+            icon_size: 12,
             style_class: 'pt-media-discord-icon',
         });
         this._discordButton = new St.Button({
@@ -664,9 +664,10 @@ export class MediaIsland {
             visible: false,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this._btRowsBox.layout_manager.spacing = 8;
+        this._btRowsBox.layout_manager.spacing = 6;
         this._discordRow.add_child(this._btRowsBox);
-        this._mediaCol.add_child(this._discordRow);
+        // Baris tombol/gauge di atas baris media player.
+        this._mediaCol.insert_child_at_index(this._discordRow, 1);
 
         // Panel lirik di kanan pemutar saat island diperluas.
         this._lyricsPanel = makeBox(false, 'pt-media-lyrics', {
@@ -1201,7 +1202,7 @@ export class MediaIsland {
         const size = Math.min(width, height);
         const cx = width / 2;
         const cy = height / 2;
-        const lineWidth = 3.2;
+        const lineWidth = Math.max(2, size * 0.14);
         const radius = Math.max(2, size / 2 - lineWidth / 2 - 0.5);
 
         cr.newPath();
@@ -1239,8 +1240,8 @@ export class MediaIsland {
             const gauge = new St.Widget({
                 layout_manager: new Clutter.BinLayout(),
                 style_class: 'pt-media-bt-gauge',
-                width: 20,
-                height: 20,
+                width: 18,
+                height: 18,
                 y_align: Clutter.ActorAlign.CENTER,
             });
             const area = new St.DrawingArea({
@@ -1253,7 +1254,7 @@ export class MediaIsland {
             const icon = new St.Icon({
                 icon_name: device.icon || 'bluetooth-active-symbolic',
                 fallback_icon_name: 'bluetooth-active-symbolic',
-                icon_size: 10,
+                icon_size: 9,
                 style_class: 'pt-media-bt-gauge-icon',
                 x_align: Clutter.ActorAlign.CENTER,
                 y_align: Clutter.ActorAlign.CENTER,
