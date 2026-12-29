@@ -454,7 +454,9 @@ export class MediaIsland {
             track_hover: true,
             x_align: Clutter.ActorAlign.CENTER,
             child: new St.Icon({
-                icon_name: 'pan-up-symbolic',
+                gicon: new Gio.FileIcon({
+                    file: this._dir.get_child('chevron-up.svg'),
+                }),
                 icon_size: 12,
             }),
         });
@@ -469,7 +471,9 @@ export class MediaIsland {
             track_hover: true,
             x_align: Clutter.ActorAlign.CENTER,
             child: new St.Icon({
-                icon_name: 'pan-down-symbolic',
+                gicon: new Gio.FileIcon({
+                    file: this._dir.get_child('chevron-down.svg'),
+                }),
                 icon_size: 12,
             }),
         });
