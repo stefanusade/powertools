@@ -273,6 +273,7 @@ export class MediaIsland {
         this._compactResizing = false;
         this._hoverBlockUntilLeave = false;
         this._pinned = false;
+        this._lyricSignature = '';
 
         this._hoverWatch = 0;
         this._hoverStart = 0;
@@ -671,7 +672,16 @@ export class MediaIsland {
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        lyricsText.layout_manager.spacing = 4;
+        lyricsText.layout_manager.spacing = 2;
+        this._lyricPrev = new St.Label({
+            style_class: 'pt-media-lyric-prev',
+            text: ' ',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+        });
+        this._lyricPrev.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._lyricPrev.clutter_text.line_wrap = false;
+        lyricsText.add_child(this._lyricPrev);
         this._lyricCurrent = new St.Label({
             style_class: 'pt-media-lyric-current',
             text: '',
@@ -683,7 +693,7 @@ export class MediaIsland {
         lyricsText.add_child(this._lyricCurrent);
         this._lyricNext = new St.Label({
             style_class: 'pt-media-lyric-next',
-            text: '',
+            text: ' ',
             x_expand: true,
             x_align: Clutter.ActorAlign.FILL,
         });
@@ -1134,17 +1144,79 @@ export class MediaIsland {
             this._compactBox.remove_style_class_name('pt-media-compact-handle');
     }
 
+    _resetLyricLineStyles() {
+        for (const label of [
+            this._lyricPrev, this._lyricCurrent, this._lyricNext,
+        ]) {
+            if (!label)
+                continue;
+            label.remove_all_transitions();
+            label.opacity = 255;
+            try {
+                label.set_translation(0, 0, 0);
+            } catch (e) {
+                // Abaikan.
+            }
+        }
+    }
+
+    _animateLyricLines() {
+        const specs = [
+            [this._lyricPrev, 5, 320],
+            [this._lyricCurrent, 7, 380],
+            [this._lyricNext, 9, 440],
+        ];
+        for (const [label, dy, duration] of specs) {
+            if (!label)
+                continue;
+            label.remove_all_transitions();
+            label.opacity = 0;
+            try {
+                label.set_translation(0, dy, 0);
+            } catch (e) {
+                // Abaikan.
+            }
+            try {
+                label.ease({
+                    opacity: 255,
+                    translation_y: 0,
+                    duration,
+                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                });
+            } catch (e) {
+                label.opacity = 255;
+                try {
+                    label.set_translation(0, 0, 0);
+                } catch (e2) {
+                    // Abaikan.
+                }
+            }
+        }
+    }
+
     _updateLyricsText() {
         if (!this._expandedRow || this._destroyed)
             return;
         const state = this._lyricsState;
         if (this._lyricsPanelShouldShow()) {
+            const previous = String(state?.previous || '').trim();
             const current = String(
                 state?.current || state?.status || '').trim();
             const next = String(state?.next || '').trim();
-            this._lyricCurrent.text = current || 'Lirik tidak tersedia';
-            this._lyricNext.text = next;
-            this._lyricNext.visible = Boolean(next);
+            const signature = [previous, current, next].join('\u0001');
+            if (signature !== this._lyricSignature) {
+                this._lyricSignature = signature;
+                this._lyricPrev.text = previous || ' ';
+                this._lyricCurrent.text = current || 'Lirik tidak tersedia';
+                this._lyricNext.text = next || ' ';
+                this._lyricPrev.visible = true;
+                this._lyricCurrent.visible = true;
+                this._lyricNext.visible = true;
+                if (this._lyricsPanel?.visible)
+                    this._animateLyricLines();
+                else
+                    this._resetLyricLineStyles();
+            }
         }
         const compactText = this._compactLyricText();
         if (this._compactLyric.text !== compactText)

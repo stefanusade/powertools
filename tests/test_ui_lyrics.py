@@ -470,6 +470,7 @@ class IslandLyricsTests(unittest.TestCase):
         window.set_position(6.0, True)
 
         state = window.island_state()
+        self.assertEqual(state["previous"], "Baris pertama")
         self.assertEqual(state["current"], "Baris kedua")
         self.assertEqual(state["next"], "Baris ketiga")
         self.assertTrue(state["hasLyrics"])

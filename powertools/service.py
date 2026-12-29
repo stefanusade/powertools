@@ -959,6 +959,7 @@ class PowerToolsApp(Gtk.Application):
         else:
             track = self._lyrics_track
             state = {
+                "previous": "",
                 "current": "Mencari lirik…" if track is not None else "",
                 "next": "",
                 "title": str(getattr(track, "title", "") or ""),
