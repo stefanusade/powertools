@@ -20,9 +20,9 @@
 }
 
 .pt-media-expanded {
-    /* Lengkungan bahu atas butuh ruang lebih; vertikal sengaja lebih
-       besar daripada horizontal agar konten tidak terasa mepet kelengkungan. */
-    padding: 30px 24px 26px 24px;
+    /* Horizontal dilebarkan agar konten tidak mepet tepi; vertikal tetap
+       lebih besar untuk kompensasi lengkungan bahu atas. */
+    padding: 34px 32px 34px 32px;
 }
 
 .pt-media-compact {
