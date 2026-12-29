@@ -222,9 +222,38 @@
     background-color: rgba(255, 255, 255, 0.24);
 }
 
+.pt-media-pin {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 2px solid #ffb84d;
+    border-radius: 99px;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    color: #ffb84d;
+}
+
+.pt-media-pin:hover {
+    background-color: rgba(255, 184, 77, 0.14);
+}
+
+.pt-media-pin:active {
+    background-color: rgba(255, 184, 77, 0.24);
+}
+
 .pt-media-pin-active {
-    background-color: rgba(143, 177, 255, 0.24);
-    color: #d7e4ff;
+    background-color: #f0a020;
+    border-color: #f0a020;
+    color: #1a1a1f;
+}
+
+.pt-media-pin-active:hover {
+    background-color: #ffb84d;
+}
+
+.pt-media-pin-active:active {
+    background-color: #d98c12;
 }
 
 .pt-media-play {

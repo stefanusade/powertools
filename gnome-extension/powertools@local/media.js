@@ -562,14 +562,6 @@ export class MediaIsland {
             () => this._nextTrack());
         controls.add_child(this._next);
 
-        this._pinIcon = new St.Icon({
-            icon_name: 'view-pin-symbolic',
-            icon_size: 14,
-        });
-        this._pinButton = this._makeButton(
-            'pt-media-button', this._pinIcon, () => this._togglePinned());
-        controls.add_child(this._pinButton);
-
         row.add_child(controls);
         row.set_height(54);
         this._mediaCol.add_child(row);
@@ -637,6 +629,15 @@ export class MediaIsland {
             x_align: Clutter.ActorAlign.START,
         });
         this._discordRow.layout_manager.spacing = 8;
+
+        this._pinIcon = new St.Icon({
+            icon_name: 'view-pin-symbolic',
+            icon_size: 14,
+        });
+        this._pinButton = this._makeButton(
+            'pt-media-pin', this._pinIcon, () => this._togglePinned());
+        this._discordRow.add_child(this._pinButton);
+
         this._discordIconOff = new Gio.FileIcon({
             file: this._dir.get_child('discord-off.svg'),
         });
@@ -2147,6 +2148,7 @@ export class MediaIsland {
         const btVisible = Boolean(
             this._btDevices.length > 0 && player?.owner);
 
+        this._pinButton.visible = Boolean(player?.owner);
         this._discordButton.visible = canDiscord;
         this._discordButton.reactive = true;
         if (active) {
@@ -2158,7 +2160,7 @@ export class MediaIsland {
         }
         if (this._btRowsBox)
             this._btRowsBox.visible = btVisible;
-        this._discordRow.visible = Boolean(canDiscord || btVisible);
+        this._discordRow.visible = Boolean(player?.owner);
     }
 
     _toggleDiscord() {
