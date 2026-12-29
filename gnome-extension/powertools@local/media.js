@@ -40,8 +40,9 @@ const DISCORD_POLL_MS = 1000;
 const LYRICS_PATH = '/io/github/powertools/App/Lyrics';
 const LYRICS_IFACE = 'io.github.powertools.App.Lyrics';
 const LYRICS_POLL_MS = 450;
-const ISLAND_LYRICS_WIDTH = 310;
+const ISLAND_LYRICS_WIDTH = 380;
 const ISLAND_COMPACT_MAX = 760;
+const MEDIA_COL_WIDTH = 300;
 
 // playerctld adalah proksi yang meneruskan pemutar lain; kalau ikut dibaca
 // setiap lagu akan muncul dua kali.
@@ -57,7 +58,7 @@ const HIDE_GRACE_MS = 700;
 const MAX_ART_BYTES = 6 * 1024 * 1024;
 const ART_MAX_AGE_DAYS = 30;
 
-const ISLAND_WIDTH = 400;
+const ISLAND_WIDTH = 348;
 const ISLAND_EXPANDED_PAD_X = 48;
 const ISLAND_COMPACT_PAD_X = 52;
 const ISLAND_COMPACT_MIN = 190;
@@ -417,7 +418,7 @@ export class MediaIsland {
         this._mediaCol = makeBox(true, 'pt-media-col', {
             x_expand: true,
         });
-        this._mediaCol.set_width(ISLAND_WIDTH - ISLAND_EXPANDED_PAD_X);
+        this._mediaCol.set_width(MEDIA_COL_WIDTH);
         this._expandedRow.add_child(this._mediaCol);
 
         this._compactBox = makeBox(true, 'pt-media-compact', {
@@ -568,6 +569,7 @@ export class MediaIsland {
         controls.add_child(this._pinButton);
 
         row.add_child(controls);
+        row.set_height(54);
         this._mediaCol.add_child(row);
 
         const progressRow = makeBox(false, 'pt-media-progress', {
@@ -952,7 +954,8 @@ export class MediaIsland {
             Math.max(ISLAND_MIN_WIDTH, monitor.width - 40)));
         if (this._expanded) {
             if (this._lyricsPanelShouldShow()) {
-                const wide = base + ISLAND_LYRICS_WIDTH + 36;
+                const wide = ISLAND_EXPANDED_PAD_X + MEDIA_COL_WIDTH +
+                    16 + ISLAND_LYRICS_WIDTH + 16;
                 return Math.round(Math.min(monitor.width - 64, wide));
             }
             return base;
@@ -2091,8 +2094,7 @@ export class MediaIsland {
             totals[tab.label] = (totals[tab.label] ?? 0) + 1;
         const seen = {};
 
-        const mediaWidth = this._mediaCol?.width ||
-            (ISLAND_WIDTH - ISLAND_EXPANDED_PAD_X);
+        const mediaWidth = this._mediaCol?.width || MEDIA_COL_WIDTH;
         const available = Math.max(120, mediaWidth);
         const spacing = 6;
         let row = makeBox(false, null, {x_expand: true});
