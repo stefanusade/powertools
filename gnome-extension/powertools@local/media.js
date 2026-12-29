@@ -747,30 +747,12 @@ export class MediaIsland {
         });
         this._eqArea.connect('repaint', area => this._drawEq(area));
 
-        const romanizeContent = makeBox(false, null, {
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        romanizeContent.layout_manager.spacing = 5;
-        romanizeContent.add_child(new St.Label({
+        this._romanizeLabel = new St.Label({
             style_class: 'pt-media-romanize-label',
-            text: 'Romaji',
-            y_align: Clutter.ActorAlign.CENTER,
-        }));
-        this._romanizeTrack = new St.Bin({
-            style_class: 'pt-media-romanize-track',
-            width: 26,
-            height: 14,
+            text: 'R',
+            x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this._romanizeKnob = new St.Bin({
-            style_class: 'pt-media-romanize-knob',
-            width: 10,
-            height: 10,
-            x_align: Clutter.ActorAlign.START,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._romanizeTrack.set_child(this._romanizeKnob);
-        romanizeContent.add_child(this._romanizeTrack);
         this._romanizeButton = new St.Button({
             style_class: 'pt-media-romanize',
             can_focus: false,
@@ -778,7 +760,7 @@ export class MediaIsland {
             track_hover: true,
             y_align: Clutter.ActorAlign.CENTER,
             visible: false,
-            child: romanizeContent,
+            child: this._romanizeLabel,
         });
         this._romanizeButton.connect('clicked', () => this._toggleRomanize());
 
@@ -1576,16 +1558,16 @@ export class MediaIsland {
             : Boolean(state?.romanize);
         this._romanizeButton.visible = available;
         this._romanizeButton.reactive = available;
-        if (active)
+        if (active) {
             this._romanizeButton.add_style_class_name(
                 'pt-media-romanize-active');
-        else
+            this._romanizeLabel?.add_style_class_name(
+                'pt-media-romanize-label-active');
+        } else {
             this._romanizeButton.remove_style_class_name(
                 'pt-media-romanize-active');
-        if (this._romanizeKnob) {
-            this._romanizeKnob.x_align = active
-                ? Clutter.ActorAlign.END
-                : Clutter.ActorAlign.START;
+            this._romanizeLabel?.remove_style_class_name(
+                'pt-media-romanize-label-active');
         }
     }
 
