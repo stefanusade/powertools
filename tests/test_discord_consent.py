@@ -225,6 +225,21 @@ class ConsentTests(unittest.TestCase):
         self.assertIsNone(consent.find_candidate("spotify", "k1"))
         self.assertIsNone(consent.select("spotify", "k1"))
 
+
+    def test_select_track_langsung_tanpa_kandidat(self):
+        consent, _clock = self._consent()
+        chosen = consent.select_track(_track("spotify", "spotify", key="k1"))
+        self.assertEqual(chosen["source"], "spotify")
+        self.assertEqual(consent.state()["selected"]["owner"], "spotify")
+
+    def test_clear_selection_mematikan_target(self):
+        consent, _clock = self._consent()
+        consent.handle_tracks([_track("spotify", "spotify")])
+        consent.select("spotify", "k1")
+        self.assertTrue(consent.clear_selection())
+        self.assertIsNone(consent.state()["selected"])
+        self.assertFalse(consent.clear_selection())
+
     def test_reset_mengosongkan_semua(self):
         consent, _clock = self._consent()
         consent.handle_tracks([_track("spotify", "spotify")])

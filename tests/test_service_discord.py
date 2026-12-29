@@ -230,6 +230,7 @@ class _ServiceFake:
 
     _discord_handle_tracks = PowerToolsApp._discord_handle_tracks
     _discord_sync = PowerToolsApp._discord_sync
+    disable_discord = PowerToolsApp.disable_discord
     _discord_is_connected = PowerToolsApp._discord_is_connected
     discord_state = PowerToolsApp.discord_state
     select_discord = PowerToolsApp.select_discord
@@ -292,6 +293,17 @@ class DiscordOptInFlowTests(unittest.TestCase):
         self.assertEqual(len(state["candidates"]), 1)
         self.assertEqual(state["candidates"][0]["source"], "youtube")
         self.assertEqual(app._discord.updates[-1]["details"], "Judul lagu")
+
+    def test_toggle_langsung_dan_matikan(self):
+        app = _ServiceFake()
+        track = _track("spotify")
+        app._mpris._tracks = [track]
+        self.assertTrue(app.select_discord(track.owner, track.key))
+        self.assertIsNotNone(app._discord_consent.selected)
+        self.assertEqual(len(app._discord.updates), 1)
+        self.assertTrue(app.disable_discord())
+        self.assertIsNone(app._discord_consent.selected)
+        self.assertEqual(app._discord.cleared, 1)
 
     def test_pilih_platform_baru_mengoverride(self):
         app = _ServiceFake()

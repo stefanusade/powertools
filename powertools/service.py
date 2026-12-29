@@ -58,6 +58,9 @@ DISCORD_BUS_XML = """
       <arg type="s" direction="in" name="track_key"/>
       <arg type="b" direction="out" name="ok"/>
     </method>
+    <method name="DisableDiscord">
+      <arg type="b" direction="out" name="ok"/>
+    </method>
   </interface>
 </node>
 """
@@ -839,25 +842,35 @@ class PowerToolsApp(Gtk.Application):
         return self._discord_consent.mark_seen(owner, track_key)
 
     def select_discord(self, owner: str, track_key: str = "") -> bool:
-        """Pengguna memilih opsi Listening to untuk satu pemutar/platform."""
+        """Aktifkan Listening to untuk pemutar/platform saat ini."""
         if not self.cfg.module_enabled("discord"):
             return False
         candidate = self._discord_consent.find_candidate(owner, track_key)
-        if candidate is None:
-            return False
         track = None
+        chosen = None
         if self._mpris is not None:
-            for item in self._mpris.tracks():
-                if (
-                    item.owner == candidate["owner"]
-                    and item.source == candidate["source"]
-                ):
-                    track = item
-                    break
-        if track is None:
-            return False
-        chosen = self._discord_consent.select(owner, track_key)
-        if chosen is None:
+            tracks = self._mpris.tracks()
+            if candidate is not None:
+                for item in tracks:
+                    if (
+                        item.owner == candidate["owner"]
+                        and item.source == candidate["source"]
+                    ):
+                        track = item
+                        break
+                if track is not None:
+                    chosen = self._discord_consent.select(owner, track_key)
+            else:
+                owned = [item for item in tracks if item.owner == owner]
+                if track_key:
+                    exact = [item for item in owned if item.key == track_key]
+                    if exact:
+                        track = exact[0]
+                if track is None and owned:
+                    track = owned[0]
+                if track is not None and self._discord_candidate_eligible(track):
+                    chosen = self._discord_consent.select_track(track)
+        if track is None or chosen is None:
             return False
         self._discord_track = track
         self._discord_playing = bool(track.playing)
@@ -872,6 +885,21 @@ class PowerToolsApp(Gtk.Application):
             self._discord_sync(force=True)
             return False
         self._discord_sync(force=True)
+        return True
+
+    def disable_discord(self) -> bool:
+        """Matikan Listening to tanpa mematikan modul/presence."""
+        if not self.cfg.module_enabled("discord"):
+            return False
+        self._discord_consent.clear_selection()
+        self._discord_track = None
+        self._discord_playing = False
+        self._discord_position = 0.0
+        if self._discord is not None:
+            self._discord_identity = None
+            self._discord_sent_at = 0.0
+            self._discord_sent_position = 0.0
+            self._discord.clear()
         return True
 
     def _register_discord_bus(self) -> None:
@@ -935,6 +963,9 @@ class PowerToolsApp(Gtk.Application):
                 ok = self.mark_discord_seen(
                     str(owner or ""), str(track_key or "")
                 )
+                invocation.return_value(GLib.Variant("(b)", (bool(ok),)))
+            elif method_name == "DisableDiscord":
+                ok = self.disable_discord()
                 invocation.return_value(GLib.Variant("(b)", (bool(ok),)))
             else:
                 invocation.return_dbus_error(

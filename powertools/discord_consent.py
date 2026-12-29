@@ -204,6 +204,31 @@ class DiscordConsent:
             candidate["expires_ms"] = int((self._wall() + self.ttl) * 1000)
         return True
 
+    def select_track(self, track: object) -> dict[str, str] | None:
+        """Pilih pemutar aktif langsung (tombol toggle selalu tersedia)."""
+        entry = _entry(track)
+        if not entry["owner"] or not entry["source"]:
+            return None
+        entry.pop("id", None)
+        entry = {
+            "id": _track_id(track),
+            **entry,
+        }
+        self._known.add(entry["id"])
+        self.candidates.pop(entry["id"], None)
+        self.selected = {
+            field: entry[field]
+            for field in ("id", "owner", "source", "key", "title", "artist")
+        }
+        return dict(self.selected)
+
+    def clear_selection(self) -> bool:
+        """Matikan Listening to untuk target yang sedang aktif."""
+        if self.selected is None:
+            return False
+        self.selected = None
+        return True
+
     def select(
         self, owner: object, track_key: object = ""
     ) -> dict[str, str] | None:

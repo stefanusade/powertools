@@ -105,14 +105,16 @@
     background-color: rgba(255, 255, 255, 0.24);
 }
 
-.pt-media-bt {
-    padding-left: 16px;
-    border-left: 1px solid rgba(255, 255, 255, 0.10);
+.pt-media-bt-badges {
+    padding: 0;
 }
 
-.pt-media-bt-row {
-    padding: 0;
-    min-height: 30px;
+.pt-media-bt-badge {
+    padding: 3px 9px 3px 5px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 99px;
+    background-color: rgba(255, 255, 255, 0.07);
+    min-height: 26px;
 }
 
 .pt-media-bt-gauge {
@@ -124,9 +126,9 @@
 }
 
 .pt-media-bt-pct {
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 600;
-    color: rgba(255, 255, 255, 0.88);
+    color: rgba(255, 255, 255, 0.86);
 }
 
 .pt-media-cover {
@@ -162,38 +164,44 @@
 }
 
 .pt-media-discord-row {
-    margin-top: 7px;
+    margin-top: 9px;
 }
 
 .pt-media-discord {
-    padding: 6px 12px;
-    border: 1px solid rgba(143, 155, 255, 0.55);
-    border-radius: 12px;
-    background-color: rgba(88, 101, 242, 0.28);
-    color: #ffffff;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 2px solid #b69cff;
+    border-radius: 99px;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    color: #b69cff;
 }
 
 .pt-media-discord:hover {
-    background-color: rgba(88, 101, 242, 0.46);
+    background-color: rgba(182, 156, 255, 0.14);
 }
 
 .pt-media-discord:active {
-    background-color: rgba(88, 101, 242, 0.62);
+    background-color: rgba(182, 156, 255, 0.24);
 }
 
 .pt-media-discord-active {
-    background-color: rgba(88, 101, 242, 0.20);
-    border-color: rgba(143, 155, 255, 0.32);
+    background-color: #7c5cff;
+    border-color: #7c5cff;
 }
 
-.pt-media-discord-label {
-    font-size: 10px;
-    font-weight: 600;
-    color: #ffffff;
+.pt-media-discord-active:hover {
+    background-color: #8d70ff;
+}
+
+.pt-media-discord-active:active {
+    background-color: #6b4ce0;
 }
 
 .pt-media-discord-icon {
-    color: rgba(255, 255, 255, 0.86);
+    color: #ffffff;
 }
 
 .pt-media-button {

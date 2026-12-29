@@ -22,11 +22,6 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {buildTabs, pidFromBusName, resolveTab} from './tabs.js';
-import {
-    discordActivityVerb,
-    discordOptionFor,
-    discordOptionLabel,
-} from './discord_option.js';
 import {parseBluetoothDevices} from './bluetooth.js';
 
 const BUS_PREFIX = 'org.mpris.MediaPlayer2';
@@ -42,7 +37,6 @@ const LYRICS_PATH = '/io/github/powertools/App/Lyrics';
 const LYRICS_IFACE = 'io.github.powertools.App.Lyrics';
 const LYRICS_POLL_MS = 450;
 const ISLAND_LYRICS_WIDTH = 380;
-const ISLAND_BT_WIDTH = 112;
 const ISLAND_COMPACT_MAX = 760;
 const MEDIA_COL_WIDTH = 300;
 const BLUETOOTH_POLL_MS = 5000;
@@ -635,38 +629,41 @@ export class MediaIsland {
         this._mediaCol.add_child(progressRow);
         this._progressRow = progressRow;
 
-        // Opsi opt-in berada di bawah seek bar dan membentang penuh.
+        // Baris badge di bawah seek bar: tombol toggle Discord (ikon saja)
+        // + badge pill gauge baterai perangkat Bluetooth.
         this._discordRow = makeBox(false, 'pt-media-discord-row', {
             visible: false,
-            x_expand: true,
-        });
-        const discordContent = makeBox(false, null, {
             x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.CENTER,
         });
-        discordContent.layout_manager.spacing = 6;
+        this._discordRow.layout_manager.spacing = 8;
+        this._discordIconOff = new Gio.FileIcon({
+            file: this._dir.get_child('discord-off.svg'),
+        });
+        this._discordIconOn = new Gio.FileIcon({
+            file: this._dir.get_child('discord-on.svg'),
+        });
         this._discordIcon = new St.Icon({
-            icon_name: 'audio-headphones-symbolic',
-            icon_size: 14,
+            gicon: this._discordIconOff,
+            icon_size: 16,
             style_class: 'pt-media-discord-icon',
         });
-        discordContent.add_child(this._discordIcon);
-        this._discordLabel = new St.Label({
-            text: 'Listening to Discord',
-            style_class: 'pt-media-discord-label',
-        });
-        discordContent.add_child(this._discordLabel);
         this._discordButton = new St.Button({
             style_class: 'pt-media-discord',
             can_focus: false,
             reactive: true,
             track_hover: true,
-            x_expand: true,
-            x_align: Clutter.ActorAlign.FILL,
-            child: discordContent,
+            y_align: Clutter.ActorAlign.CENTER,
+            child: this._discordIcon,
         });
-        this._discordButton.connect('clicked', () => this._selectDiscord());
+        this._discordButton.connect('clicked', () => this._toggleDiscord());
         this._discordRow.add_child(this._discordButton);
+
+        this._btRowsBox = makeBox(false, 'pt-media-bt-badges', {
+            visible: false,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._btRowsBox.layout_manager.spacing = 8;
+        this._discordRow.add_child(this._btRowsBox);
         this._mediaCol.add_child(this._discordRow);
 
         // Panel lirik di kanan pemutar saat island diperluas.
@@ -718,19 +715,6 @@ export class MediaIsland {
             () => this._openLyricsWindow());
         this._lyricsPanel.add_child(this._lyricsOpenButton);
         this._expandedRow.add_child(this._lyricsPanel);
-
-        // Kolom kanan: perangkat Bluetooth terhubung + persentase baterai.
-        this._btPanel = makeBox(true, 'pt-media-bt', {
-            visible: false,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._btPanel.set_width(ISLAND_BT_WIDTH);
-        this._btRowsBox = makeBox(true, 'pt-media-bt-rows', {
-            x_expand: true,
-        });
-        this._btRowsBox.layout_manager.spacing = 5;
-        this._btPanel.add_child(this._btRowsBox);
-        this._expandedRow.add_child(this._btPanel);
 
         try {
             this._island.connect('notify::height', () => {
@@ -985,17 +969,12 @@ export class MediaIsland {
         const base = Math.round(Math.min(ISLAND_WIDTH,
             Math.max(ISLAND_MIN_WIDTH, monitor.width - 40)));
         if (this._expanded) {
-            const panels = [];
-            if (this._lyricsPanelShouldShow())
-                panels.push(ISLAND_LYRICS_WIDTH);
-            if (this._btPanelShouldShow())
-                panels.push(ISLAND_BT_WIDTH);
-            if (panels.length === 0)
-                return base;
-            const wide = ISLAND_EXPANDED_PAD_X + MEDIA_COL_WIDTH +
-                16 + panels.reduce((sum, width) => sum + width, 0) +
-                16 * (panels.length - 1) + 16;
-            return Math.round(Math.min(monitor.width - 64, wide));
+            if (this._lyricsPanelShouldShow()) {
+                const wide = ISLAND_EXPANDED_PAD_X + MEDIA_COL_WIDTH +
+                    16 + ISLAND_LYRICS_WIDTH + 16;
+                return Math.round(Math.min(monitor.width - 64, wide));
+            }
+            return base;
         }
         if (this._compactCollapsed)
             return Math.round(Math.min(92, monitor.width - 120));
@@ -1155,11 +1134,6 @@ export class MediaIsland {
         this._animateIslandGeometry(target, null, duration);
     }
 
-    _btPanelShouldShow() {
-        return Boolean(
-            this._btDevices.length && this._activeTab?.kind === 'player');
-    }
-
     _fetchBluetoothState(force = false) {
         if (this._destroyed || !Gio.DBus.system || this._btFetchPending)
             return;
@@ -1209,6 +1183,7 @@ export class MediaIsland {
         this._btSignature = signature;
         this._btDevices = devices;
         this._renderBluetoothRows();
+        this._applyDiscordUi();
         if (this._shown && !this._transitioning)
             this._syncLayout(true);
         else
@@ -1254,16 +1229,16 @@ export class MediaIsland {
             return;
         this._btRowsBox.destroy_all_children();
         for (const device of this._btDevices) {
-            const row = makeBox(false, 'pt-media-bt-row', {
-                x_expand: true,
+            const badge = makeBox(false, 'pt-media-bt-badge', {
+                y_align: Clutter.ActorAlign.CENTER,
             });
-            row.layout_manager.spacing = 7;
+            badge.layout_manager.spacing = 5;
 
             const gauge = new St.Widget({
                 layout_manager: new Clutter.BinLayout(),
                 style_class: 'pt-media-bt-gauge',
-                width: 30,
-                height: 30,
+                width: 24,
+                height: 24,
                 y_align: Clutter.ActorAlign.CENTER,
             });
             const area = new St.DrawingArea({
@@ -1276,13 +1251,13 @@ export class MediaIsland {
             const icon = new St.Icon({
                 icon_name: device.icon || 'bluetooth-active-symbolic',
                 fallback_icon_name: 'bluetooth-active-symbolic',
-                icon_size: 12,
+                icon_size: 11,
                 style_class: 'pt-media-bt-gauge-icon',
                 x_align: Clutter.ActorAlign.CENTER,
                 y_align: Clutter.ActorAlign.CENTER,
             });
             gauge.add_child(icon);
-            row.add_child(gauge);
+            badge.add_child(gauge);
 
             const percent = new St.Label({
                 style_class: 'pt-media-bt-pct',
@@ -1290,8 +1265,8 @@ export class MediaIsland {
                 x_align: Clutter.ActorAlign.START,
                 y_align: Clutter.ActorAlign.CENTER,
             });
-            row.add_child(percent);
-            this._btRowsBox.add_child(row);
+            badge.add_child(percent);
+            this._btRowsBox.add_child(badge);
         }
     }
 
@@ -1402,8 +1377,6 @@ export class MediaIsland {
         this._applyCompactChildren();
         this._expandedRow.visible = expanded;
         this._lyricsPanel.visible = Boolean(expanded && panelVisible);
-        if (this._btPanel)
-            this._btPanel.visible = Boolean(expanded && this._btPanelShouldShow());
         this._compactBox.visible = Boolean(
             this._shown && !expanded && compactText);
         if (!expanded) {
@@ -1421,8 +1394,6 @@ export class MediaIsland {
         this._compactBox.visible = true;
         this._applyCompactChildren();
         this._lyricsPanel.visible = this._lyricsPanelShouldShow();
-        if (this._btPanel)
-            this._btPanel.visible = this._btPanelShouldShow();
         this._expandedRow.opacity = toExpanded ? 0 : 255;
         this._compactBox.opacity = toExpanded ? 255 : 0;
         this._lyricsPanel.opacity = 255;
@@ -2167,82 +2138,49 @@ export class MediaIsland {
 
         const tab = this._activeTab;
         const player = tab?.kind === 'player' ? tab.player : null;
-        const option = discordOptionFor(
-            this._discordState, player?.owner ?? '');
-        const {visible: show, active, candidate, source} = option;
-        const verb = discordActivityVerb(source);
+        const state = this._discordState;
+        const canDiscord = Boolean(state?.enabled && player?.owner);
+        const selected = state?.selected;
+        const active = Boolean(
+            canDiscord && selected && selected.owner === player.owner);
+        const btVisible = Boolean(
+            this._btDevices.length > 0 && player?.owner);
 
-        this._discordCandidate = candidate;
-        this._discordRow.visible = show;
-        if (!show) {
-            this._discordSeenId = '';
-            return;
-        }
-
-        if (candidate && !active && player?.owner) {
-            const markId = `${candidate.owner}\u0001${candidate.source ?? ''}` +
-                `\u0001${candidate.key ?? ''}`;
-            if (this._discordSeenId !== markId) {
-                this._discordSeenId = markId;
-                this._markDiscordSeen(player.owner, String(candidate.key ?? ''));
-            }
-        } else {
-            this._discordSeenId = '';
-        }
-
-        this._discordButton.reactive = !active;
-        if (active)
+        this._discordButton.visible = canDiscord;
+        this._discordButton.reactive = true;
+        if (active) {
             this._discordButton.add_style_class_name('pt-media-discord-active');
-        else
+            this._discordIcon.gicon = this._discordIconOn;
+        } else {
             this._discordButton.remove_style_class_name('pt-media-discord-active');
-        this._discordLabel.text = discordOptionLabel(verb, active);
-    }
-
-    _markDiscordSeen(owner, trackKey) {
-        if (!Gio.DBus.session)
-            return;
-        try {
-            Gio.DBus.session.call(
-                APP_ID,
-                DISCORD_PATH,
-                DISCORD_IFACE,
-                'MarkDiscordSeen',
-                new GLib.Variant('(ss)', [owner, trackKey]),
-                null,
-                Gio.DBusCallFlags.NONE,
-                800,
-                null,
-                (bus, result) => {
-                    try {
-                        bus.call_finish(result);
-                    } catch (e) {
-                        debug('MarkDiscordSeen gagal:', e.message);
-                        return;
-                    }
-                    this._fetchDiscordState(true);
-                });
-        } catch (e) {
-            debug('MarkDiscordSeen gagal:', e.message);
+            this._discordIcon.gicon = this._discordIconOff;
         }
+        if (this._btRowsBox)
+            this._btRowsBox.visible = btVisible;
+        this._discordRow.visible = Boolean(canDiscord || btVisible);
     }
 
-    _selectDiscord() {
+    _toggleDiscord() {
         const tab = this._activeTab;
         const player = tab?.kind === 'player' ? tab.player : null;
-        const candidate = this._discordCandidate;
-        if (!player?.owner || !candidate || !Gio.DBus.session)
+        if (!player?.owner || !Gio.DBus.session)
             return;
-
+        const selected = this._discordState?.selected;
+        const active = Boolean(selected && selected.owner === player.owner);
+        const method = active ? 'DisableDiscord' : 'SelectDiscord';
+        const params = active
+            ? null
+            : new GLib.Variant('(ss)', [
+                player.owner,
+                String(player.trackKey ?? ''),
+            ]);
         try {
             Gio.DBus.session.call(
                 APP_ID,
                 DISCORD_PATH,
                 DISCORD_IFACE,
-                'SelectDiscord',
-                new GLib.Variant('(ss)', [
-                    player.owner,
-                    String(candidate.key ?? ''),
-                ]),
+                method,
+                params,
                 null,
                 Gio.DBusCallFlags.NONE,
                 1200,
@@ -2251,13 +2189,13 @@ export class MediaIsland {
                     try {
                         bus.call_finish(result);
                     } catch (e) {
-                        debug('SelectDiscord gagal:', e.message);
+                        debug(`${method} gagal:`, e.message);
                         return;
                     }
                     this._fetchDiscordState(true);
                 });
         } catch (e) {
-            debug('SelectDiscord gagal:', e.message);
+            debug(`${method} gagal:`, e.message);
         }
     }
 
