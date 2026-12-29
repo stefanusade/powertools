@@ -993,6 +993,7 @@ class PowerToolsApp(Gtk.Application):
                 "previous": "",
                 "current": "Mencari lirik…" if track is not None else "",
                 "next": "",
+                "source": "",
                 "title": str(getattr(track, "title", "") or ""),
                 "artist": str(getattr(track, "artist", "") or ""),
                 "status": "",

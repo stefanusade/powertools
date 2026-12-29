@@ -473,7 +473,7 @@ class LyricsWindow(Gtk.ApplicationWindow):
         """Ringkasan lirik untuk dynamic island."""
         if self._destroyed:
             return {
-                "previous": "", "current": "", "next": "",
+                "previous": "", "current": "", "next": "", "source": "",
                 "title": "", "artist": "",
                 "status": "", "trackKey": "", "hasLyrics": False,
                 "video": False,
@@ -481,6 +481,7 @@ class LyricsWindow(Gtk.ApplicationWindow):
         current = ""
         previous_line = ""
         next_line = ""
+        source_label = ""
         labels = [label.get_label() for label in self._labels]
         if self._times and labels:
             index = self._current if 0 <= self._current < len(labels) else 0
@@ -502,10 +503,18 @@ class LyricsWindow(Gtk.ApplicationWindow):
             current = labels[0]
         if not current:
             current = self._status.get_label()
+        if self._lyrics is not None:
+            try:
+                _synced, _plain, source_label = lyrics.display_text(
+                    self._lyrics, self._romanize
+                )
+            except Exception:
+                source_label = self._lyrics.source or ""
         return {
             "previous": previous_line,
             "current": current,
             "next": next_line,
+            "source": source_label,
             "title": self._title.get_label(),
             "artist": self._artist.get_label(),
             "status": self._status.get_label(),

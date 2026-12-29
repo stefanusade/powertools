@@ -63,9 +63,21 @@
 }
 
 .pt-media-lyrics {
-    padding-left: 16px;
+    padding-left: 18px;
     border-left: 1px solid rgba(255, 255, 255, 0.10);
-    min-height: 72px;
+}
+
+.pt-media-lyrics-footer {
+    padding-top: 3px;
+}
+
+.pt-media-lyric-source {
+    font-size: 9px;
+    color: rgba(255, 255, 255, 0.40);
+}
+
+.pt-media-eq {
+    background-color: transparent;
 }
 
 .pt-media-lyric-prev {
@@ -87,8 +99,8 @@
 }
 
 .pt-media-lyric-open {
-    width: 26px;
-    height: 26px;
+    width: 24px;
+    height: 24px;
     padding: 0;
     border: none;
     border-radius: 99px;
@@ -138,7 +150,7 @@
     background-size: cover;
     background-position: center;
     border: 1px solid rgba(255, 255, 255, 0.10);
-    border-radius: 14px;
+    border-radius: 16px;
 }
 
 .pt-media-cover-icon {
@@ -157,12 +169,27 @@
 }
 
 .pt-media-time {
-    font-size: 10px;
+    font-size: 9.5px;
     color: rgba(255, 255, 255, 0.52);
 }
 
+.pt-media-time-btn {
+    padding: 0 3px;
+    min-height: 0;
+    min-width: 0;
+    border: none;
+    border-radius: 6px;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+}
+
+.pt-media-time-btn:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
 .pt-media-progress {
-    margin-top: 4px;
+    margin-top: 0;
 }
 
 .pt-media-discord-row {
@@ -259,8 +286,8 @@
 }
 
 .pt-media-play {
-    width: 34px;
-    height: 34px;
+    width: 28px;
+    height: 28px;
     padding: 0;
     border: none;
     border-radius: 99px;

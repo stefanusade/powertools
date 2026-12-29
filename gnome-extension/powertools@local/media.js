@@ -39,6 +39,7 @@ const LYRICS_POLL_MS = 450;
 const ISLAND_LYRICS_WIDTH = 500;
 const ISLAND_COMPACT_MAX = 760;
 const MEDIA_COL_WIDTH = 240;
+const COVER_SIZE = 90;
 const BLUETOOTH_POLL_MS = 5000;
 
 // playerctld adalah proksi yang meneruskan pemutar lain; kalau ikut dibaca
@@ -271,6 +272,8 @@ export class MediaIsland {
         this._hoverBlockUntilLeave = false;
         this._pinned = false;
         this._lyricSignature = '';
+        this._timeCountdown = false;
+        this._eqTimer = 0;
         this._btDevices = [];
         this._btSignature = '';
         this._btFetchPending = false;
@@ -484,31 +487,32 @@ export class MediaIsland {
         this._tabBar.layout_manager.spacing = 6;
         this._mediaCol.add_child(this._tabBar);
 
-        const row = makeBox(false, 'pt-media-row', {
+        // Area pemutar: cover besar di kiri, info media 4 baris di kanan.
+        const playerArea = makeBox(false, 'pt-media-player', {
             x_expand: true,
         });
-        row.layout_manager.spacing = 10;
+        playerArea.layout_manager.spacing = 10;
 
         this._cover = new St.Bin({
             style_class: 'pt-media-cover',
-            width: 54,
-            height: 54,
+            width: COVER_SIZE,
+            height: COVER_SIZE,
             x_align: Clutter.ActorAlign.START,
-            y_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.START,
         });
         this._coverIcon = new St.Icon({
             icon_name: 'audio-x-generic-symbolic',
-            icon_size: 24,
+            icon_size: 36,
             style_class: 'pt-media-cover-icon',
         });
         this._cover.set_child(this._coverIcon);
-        row.add_child(this._cover);
+        playerArea.add_child(this._cover);
 
-        const info = makeBox(true, null, {
+        const info = makeBox(true, 'pt-media-info', {
             x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.FILL,
         });
-        info.layout_manager.spacing = 1;
+        info.layout_manager.spacing = 4;
 
         this._title = new St.Label({
             style_class: 'pt-media-title',
@@ -530,10 +534,9 @@ export class MediaIsland {
         this._artist.clutter_text.line_wrap = false;
         info.add_child(this._artist);
 
-        row.add_child(info);
-
-        const controls = makeBox(false, null, {
-            x_align: Clutter.ActorAlign.END,
+        const controls = makeBox(false, 'pt-media-controls', {
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
             y_align: Clutter.ActorAlign.CENTER,
         });
         controls.layout_manager.spacing = 4;
@@ -548,7 +551,7 @@ export class MediaIsland {
 
         this._playIcon = new St.Icon({
             icon_name: 'media-playback-start-symbolic',
-            icon_size: 18,
+            icon_size: 16,
         });
         this._play = this._makeButton('pt-media-play', this._playIcon,
             () => this._togglePlay());
@@ -561,22 +564,19 @@ export class MediaIsland {
         this._next = this._makeButton('pt-media-button', this._nextIcon,
             () => this._nextTrack());
         controls.add_child(this._next);
-
-        row.add_child(controls);
-        row.set_height(54);
-        this._mediaCol.add_child(row);
+        info.add_child(controls);
 
         const progressRow = makeBox(false, 'pt-media-progress', {
             x_expand: true,
         });
-        progressRow.layout_manager.spacing = 10;
+        progressRow.layout_manager.spacing = 5;
 
         this._seek = new St.DrawingArea({
             style_class: 'pt-media-seek',
             reactive: true,
             track_hover: true,
             x_expand: true,
-            height: 18,
+            height: 16,
         });
         this._seek.connect('repaint', area => this._drawSeek(area));
         this._seek.connect('enter-event', () => {
@@ -614,15 +614,26 @@ export class MediaIsland {
 
         this._time = new St.Label({
             style_class: 'pt-media-time',
-            text: '',
+            text: '0:00',
             y_align: Clutter.ActorAlign.CENTER,
         });
-        progressRow.add_child(this._time);
-        this._mediaCol.add_child(progressRow);
+        this._timeButton = new St.Button({
+            style_class: 'pt-media-time-btn',
+            can_focus: false,
+            reactive: true,
+            track_hover: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            child: this._time,
+        });
+        this._timeButton.connect('clicked', () => this._toggleTimeMode());
+        progressRow.add_child(this._timeButton);
+        info.add_child(progressRow);
         this._progressRow = progressRow;
 
-        // Baris badge di bawah seek bar: tombol toggle Discord (ikon saja)
-        // + badge pill gauge baterai perangkat Bluetooth.
+        playerArea.add_child(info);
+        this._mediaCol.add_child(playerArea);
+
+        // Baris tombol/gauge di atas media player.
         this._discordRow = makeBox(false, 'pt-media-discord-row', {
             visible: false,
             x_expand: true,
@@ -666,20 +677,22 @@ export class MediaIsland {
         });
         this._btRowsBox.layout_manager.spacing = 6;
         this._discordRow.add_child(this._btRowsBox);
-        // Baris tombol/gauge di atas baris media player.
         this._mediaCol.insert_child_at_index(this._discordRow, 1);
 
-        // Panel lirik di kanan pemutar saat island diperluas.
-        this._lyricsPanel = makeBox(false, 'pt-media-lyrics', {
+        // Panel lirik di kanan pemutar: teks di atas, footer EQ + sumber di bawah.
+        this._lyricsPanel = makeBox(true, 'pt-media-lyrics', {
             visible: false,
-            y_align: Clutter.ActorAlign.CENTER,
+            y_expand: true,
+            y_align: Clutter.ActorAlign.FILL,
         });
+        this._lyricsPanel.layout_manager.spacing = 0;
         this._lyricsPanel.set_width(ISLAND_LYRICS_WIDTH);
+
         const lyricsText = makeBox(true, 'pt-media-lyrics-text', {
             x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.START,
         });
-        lyricsText.layout_manager.spacing = 2;
+        lyricsText.layout_manager.spacing = 3;
         this._lyricPrev = new St.Label({
             style_class: 'pt-media-lyric-prev',
             text: ' ',
@@ -708,6 +721,21 @@ export class MediaIsland {
         this._lyricNext.clutter_text.line_wrap = false;
         lyricsText.add_child(this._lyricNext);
         this._lyricsPanel.add_child(lyricsText);
+        this._lyricsPanel.add_child(new St.Widget({y_expand: true}));
+
+        const lyricsFooter = makeBox(false, 'pt-media-lyrics-footer', {
+            x_expand: true,
+        });
+        lyricsFooter.layout_manager.spacing = 8;
+        this._eqArea = new St.DrawingArea({
+            style_class: 'pt-media-eq',
+            width: 26,
+            height: 16,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._eqArea.connect('repaint', area => this._drawEq(area));
+        lyricsFooter.add_child(this._eqArea);
+        lyricsFooter.add_child(new St.Widget({x_expand: true}));
 
         this._lyricsOpenIcon = new St.Icon({
             icon_name: 'window-new-symbolic',
@@ -716,7 +744,19 @@ export class MediaIsland {
         this._lyricsOpenButton = this._makeButton(
             'pt-media-lyric-open', this._lyricsOpenIcon,
             () => this._openLyricsWindow());
-        this._lyricsPanel.add_child(this._lyricsOpenButton);
+        lyricsFooter.add_child(this._lyricsOpenButton);
+
+        this._lyricsSource = new St.Label({
+            style_class: 'pt-media-lyric-source',
+            text: '',
+            x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._lyricsSource.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._lyricsSource.clutter_text.line_wrap = false;
+        this._lyricsSource.set_width(200);
+        lyricsFooter.add_child(this._lyricsSource);
+        this._lyricsPanel.add_child(lyricsFooter);
         this._expandedRow.add_child(this._lyricsPanel);
 
         try {
@@ -1193,6 +1233,60 @@ export class MediaIsland {
             this._updateLyricsUi();
     }
 
+    _syncEqTimer() {
+        const should = Boolean(
+            !this._destroyed && this._shown && this._expanded &&
+            this._lyricsPanel?.visible && this._eqArea);
+        if (should && !this._eqTimer) {
+            this._eqTimer = GLib.timeout_add(
+                GLib.PRIORITY_DEFAULT, 70, () => this._eqTick());
+        } else if (!should && this._eqTimer) {
+            GLib.source_remove(this._eqTimer);
+            this._eqTimer = 0;
+        }
+    }
+
+    _eqTick() {
+        this._eqTimer = 0;
+        if (this._destroyed || !this._shown || !this._expanded ||
+            !this._lyricsPanel?.visible) {
+            return GLib.SOURCE_REMOVE;
+        }
+        if (this._eqArea)
+            this._eqArea.queue_repaint();
+        this._eqTimer = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT, 70, () => this._eqTick());
+        return GLib.SOURCE_REMOVE;
+    }
+
+    _drawEq(area) {
+        const cr = area.get_context();
+        const width = area.width;
+        const height = area.height;
+        if (width <= 0 || height <= 0)
+            return;
+        const bars = 4;
+        const gap = 3;
+        const barWidth = Math.max(2, (width - gap * (bars - 1)) / bars);
+        const t = nowMs() / 1000;
+        const playing = Boolean(this._active?.isPlaying());
+        for (let index = 0; index < bars; index++) {
+            let level = 0.22;
+            if (playing) {
+                const wave = Math.sin(t * (2.4 + index * 0.55) + index * 1.4);
+                level = 0.32 + 0.68 * Math.abs(wave);
+            }
+            const barHeight = Math.max(2, (height - 1) * level);
+            const x = index * (barWidth + gap);
+            const y = height - barHeight;
+            cr.newPath();
+            this._roundedRect(cr, x, y, barWidth, barHeight,
+                Math.min(barWidth / 2, 1.5));
+            cr.setSourceRGBA(143 / 255, 177 / 255, 255 / 255, 0.88);
+            cr.fill();
+        }
+    }
+
     _drawBatteryGauge(area, percent) {
         const cr = area.get_context();
         const width = area.width;
@@ -1348,6 +1442,9 @@ export class MediaIsland {
             const current = String(
                 state?.current || state?.status || '').trim();
             const next = String(state?.next || '').trim();
+            const source = String(state?.source || '').trim();
+            if (this._lyricsSource.text !== source)
+                this._lyricsSource.text = source;
             const signature = [previous, current, next].join('\u0001');
             if (signature !== this._lyricSignature) {
                 this._lyricSignature = signature;
@@ -1386,6 +1483,7 @@ export class MediaIsland {
             this._expandedRow.opacity = 255;
             this._compactBox.opacity = 255;
         }
+        this._syncEqTimer();
     }
 
     _prepareTransition(toExpanded) {
@@ -1674,6 +1772,7 @@ export class MediaIsland {
         this._dragging = false;
         this._stopUiTimer();
         this._cancelHover();
+        this._syncEqTimer();
 
         this._prepareTransition(false);
         const targetW = this._targetIslandWidth();
@@ -1728,6 +1827,7 @@ export class MediaIsland {
             // Abaikan.
         }
         this._updateLyricsUi();
+        this._syncEqTimer();
         this._island.remove_all_transitions();
         this._island.ease({
             opacity: 0,
@@ -2255,7 +2355,7 @@ export class MediaIsland {
         this._prev.opacity = 90;
         this._next.opacity = 90;
         this._progressRow.visible = false;
-        this._time.text = '';
+        this._time.text = '0:00';
         this._setCover('');
         this._applyDiscordUi();
         this._updateLyricsUi();
@@ -2342,10 +2442,23 @@ export class MediaIsland {
         this._tabBar.visible = true;
     }
 
+    _formatClock(positionUs, lengthUs) {
+        const position = Math.max(0, Number(positionUs) || 0);
+        const length = Math.max(0, Number(lengthUs) || 0);
+        if (this._timeCountdown && length > 0)
+            return `-${formatTime(Math.max(0, length - position))}`;
+        return formatTime(position);
+    }
+
+    _toggleTimeMode() {
+        this._timeCountdown = !this._timeCountdown;
+        this._updateProgress();
+    }
+
     _updateProgress() {
         const player = this._active;
         if (!player) {
-            this._time.text = '';
+            this._time.text = '0:00';
             return;
         }
         const metadata = player.metadata();
@@ -2357,10 +2470,8 @@ export class MediaIsland {
         if (!this._dragging) {
             this._seekFraction = length > 0 ? position / length : 0;
             this._seek.queue_repaint();
+            this._time.text = this._formatClock(position, length);
         }
-        this._time.text = length > 0
-            ? `${formatTime(position)} / ${formatTime(length)}`
-            : formatTime(position);
     }
 
     _drawSeek(area) {
@@ -2423,10 +2534,7 @@ export class MediaIsland {
         this._seekFraction = clamp((stageX - areaX) / width, 0, 1);
 
         const length = this._active?.metadata()?.length ?? 0;
-        if (length > 0) {
-            this._time.text = `${formatTime(this._seekFraction * length)} / ` +
-                formatTime(length);
-        }
+        this._time.text = this._formatClock(this._seekFraction * length, length);
         this._seek.queue_repaint();
     }
 
@@ -2790,7 +2898,7 @@ export class MediaIsland {
         this._coverIcon.visible = true;
         this._coverIcon.gicon = null;
         this._coverIcon.icon_name = 'audio-x-generic-symbolic';
-        this._coverIcon.icon_size = 24;
+        this._coverIcon.icon_size = 36;
 
         if (!url)
             return;
@@ -3060,6 +3168,10 @@ export class MediaIsland {
             this._hoverWatch = 0;
         }
         this._stopUiTimer();
+        if (this._eqTimer) {
+            GLib.source_remove(this._eqTimer);
+            this._eqTimer = 0;
+        }
         if (this._widthAnimId) {
             GLib.source_remove(this._widthAnimId);
             this._widthAnimId = 0;
