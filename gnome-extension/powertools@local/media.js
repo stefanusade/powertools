@@ -272,6 +272,8 @@ export class MediaIsland {
         this._suppressSync = false;
         this._compactCollapsed = false;
         this._compactResizing = false;
+        this._compactTuck = 0;
+        this._compactTuckAnimId = 0;
         this._hoverBlockUntilLeave = false;
         this._pinned = false;
         this._lyricSignature = '';
@@ -819,6 +821,10 @@ export class MediaIsland {
         this._positionIsland();
     }
 
+    _islandFillet(width, height) {
+        return Math.max(0, Math.min(12, width / 8, height / 3));
+    }
+
     _drawIslandShape(area) {
         const cr = area.get_context();
         const width = area.width;
@@ -830,7 +836,15 @@ export class MediaIsland {
         // convex; sudut atas membentuk fillet cekung yang melengkung keluar
         // dari badan seperti telinga (inverted border-radius) sampai menyatu
         // dengan tepi atas.
-        const fillet = Math.min(12, width / 8, height / 3);
+        const fillet = this._islandFillet(width, height);
+        const tuck = fillet * clamp(this._compactTuck || 0, 0, 1);
+        if (tuck > 0.01) {
+            // Saat handle ringkas tersembunyi, potong bagian telinga atas;
+            // badan yang tersisa tampil seperti persegi panjang rounded bawah.
+            cr.save();
+            cr.rectangle(0, tuck, width, Math.max(0, height - tuck));
+            cr.clip();
+        }
         const bodyLeft = fillet;
         const bodyRight = width - fillet;
         const rBottom = Math.min(
@@ -867,6 +881,8 @@ export class MediaIsland {
         cr.setSourceRGBA(1, 1, 1, 0.07);
         cr.setLineWidth(1);
         cr.stroke();
+        if (tuck > 0.01)
+            cr.restore();
     }
 
     _makeButton(styleClass, icon, handler) {
@@ -951,6 +967,23 @@ export class MediaIsland {
             if (!stillThere)
                 this._hoverBlockUntilLeave = false;
         }
+
+        // Handle ringkas (chevron-down): telinga atas tersembunyi. Saat
+        // dihover, turunkan perlahan sampai lengkungan atas terlihat.
+        if (this.enabled && this._shown && !this._expanded &&
+            this._compactCollapsed && !this._compactResizing &&
+            !Main.sessionMode.isLocked && !Main.overview.visible &&
+            !this._hoverBlockUntilLeave) {
+            const [cx, cy] = global.get_pointer();
+            const over = this._pointerInIsland() || this._inHotZone(cx, cy);
+            if (over) {
+                if (this._compactTuck > 0.001)
+                    this._animateCompactTuck(0, 180);
+            } else if (this._compactTuck < 0.999) {
+                this._animateCompactTuck(1, 240);
+            }
+        }
+
         if (this.enabled && !this._expanded && !this._compactCollapsed &&
             !this._compactResizing && !this._hoverBlockUntilLeave &&
             !Main.sessionMode.isLocked && !Main.overview.visible) {
@@ -1127,6 +1160,7 @@ export class MediaIsland {
             ? monitor.y + panelHeight + ISLAND_MARGIN_TOP
             : monitor.y + ISLAND_MARGIN_TOP;
         this._island.set_position(x, y);
+        this._applyCompactTuck(false);
         if (this._shapeArea)
             this._shapeArea.queue_repaint();
 
@@ -1144,6 +1178,58 @@ export class MediaIsland {
 
     _positionWithWidth(width) {
         this._positionWithSize(width, null);
+    }
+
+    _applyCompactTuck(repaint = true) {
+        if (!this._island || this._destroyed)
+            return;
+        const tuck = clamp(this._compactTuck || 0, 0, 1);
+        const fillet = this._islandFillet(
+            this._island.width || 0, this._island.height || 0);
+        const offset = fillet * tuck;
+        try {
+            this._island.set_translation(0, -offset, 0);
+            // Konten tetap di tengah bagian yang terlihat setelah telinga atas
+            // terpotong, bukan ikut menempel ke atas.
+            this._contentBox?.set_translation(0, offset / 2, 0);
+        } catch (e) {
+            // Abaikan.
+        }
+        if (repaint && this._shapeArea)
+            this._shapeArea.queue_repaint();
+    }
+
+    _animateCompactTuck(target, duration = 220) {
+        if (!this._island || this._destroyed)
+            return;
+        if (this._compactTuckAnimId) {
+            GLib.source_remove(this._compactTuckAnimId);
+            this._compactTuckAnimId = 0;
+        }
+        const from = clamp(this._compactTuck || 0, 0, 1);
+        const to = clamp(target, 0, 1);
+        if (Math.abs(from - to) < 0.001 || duration <= 0) {
+            this._compactTuck = to;
+            this._applyCompactTuck();
+            return;
+        }
+        const start = nowMs();
+        const step = () => {
+            this._compactTuckAnimId = 0;
+            if (this._destroyed || !this._island)
+                return GLib.SOURCE_REMOVE;
+            const t = clamp((nowMs() - start) / duration, 0, 1);
+            const eased = 1 - Math.pow(1 - t, 3);
+            this._compactTuck = from + (to - from) * eased;
+            this._applyCompactTuck();
+            if (t < 1) {
+                this._compactTuckAnimId = GLib.timeout_add(
+                    GLib.PRIORITY_DEFAULT, 16, step);
+            }
+            return GLib.SOURCE_REMOVE;
+        };
+        this._compactTuckAnimId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT, 16, step);
     }
 
     _preferredHeight(widget) {
@@ -1830,9 +1916,11 @@ export class MediaIsland {
         }
         this._compactCollapsed = true;
         this._compactResizing = true;
+        this._hoverBlockUntilLeave = true;
         this._autoHideAt = 0;
         this._leftAt = 0;
         this._applyCompactChildren();
+        this._animateCompactTuck(1, 320);
         const targetW = this._targetIslandWidth();
         const targetH = this._preferredHeight(this._compactBox);
         this._animateIslandGeometry(targetW, targetH, 320, {
@@ -1853,6 +1941,7 @@ export class MediaIsland {
         this._autoHideAt = 0;
         this._leftAt = 0;
         this._applyCompactChildren();
+        this._animateCompactTuck(0, 260);
         const targetW = this._targetIslandWidth();
         const targetH = this._preferredHeight(this._compactBox);
         this._animateIslandGeometry(targetW, targetH, 340, {
@@ -2003,6 +2092,12 @@ export class MediaIsland {
             GLib.source_remove(this._widthAnimId);
             this._widthAnimId = 0;
         }
+        if (this._compactTuckAnimId) {
+            GLib.source_remove(this._compactTuckAnimId);
+            this._compactTuckAnimId = 0;
+        }
+        this._compactTuck = 0;
+        this._applyCompactTuck(false);
         if (this._expandedRow)
             this._expandedRow.remove_all_transitions();
         if (this._compactBox)
@@ -3374,6 +3469,10 @@ export class MediaIsland {
         if (this._widthAnimId) {
             GLib.source_remove(this._widthAnimId);
             this._widthAnimId = 0;
+        }
+        if (this._compactTuckAnimId) {
+            GLib.source_remove(this._compactTuckAnimId);
+            this._compactTuckAnimId = 0;
         }
         if (this._pruneId) {
             GLib.source_remove(this._pruneId);
