@@ -48,7 +48,7 @@ class AudioEqTests(unittest.TestCase):
     def test_senyap_menurunkan_semua_band(self):
         peaks = [None] * BAND_COUNT
         smooth = [0.8] * BAND_COUNT
-        for _ in range(8):
+        for _ in range(12):
             levels = spectrum_frame(b"\0\0" * FFT_SIZE, peaks, smooth)
         self.assertTrue(all(level < 0.1 for level in levels), levels)
 

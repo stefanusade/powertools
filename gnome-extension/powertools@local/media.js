@@ -746,8 +746,6 @@ export class MediaIsland {
             y_align: Clutter.ActorAlign.CENTER,
         });
         this._eqArea.connect('repaint', area => this._drawEq(area));
-        lyricsFooter.add_child(this._eqArea);
-        lyricsFooter.add_child(new St.Widget({x_expand: true}));
 
         const romanizeContent = makeBox(false, null, {
             y_align: Clutter.ActorAlign.CENTER,
@@ -783,7 +781,6 @@ export class MediaIsland {
             child: romanizeContent,
         });
         this._romanizeButton.connect('clicked', () => this._toggleRomanize());
-        lyricsFooter.add_child(this._romanizeButton);
 
         this._lyricsOpenIcon = new St.Icon({
             icon_name: 'window-new-symbolic',
@@ -792,24 +789,30 @@ export class MediaIsland {
         this._lyricsOpenButton = this._makeButton(
             'pt-media-lyric-open', this._lyricsOpenIcon,
             () => this._openLyricsWindow());
-        lyricsFooter.add_child(this._lyricsOpenButton);
 
         this._lyricsSource = new St.Label({
             style_class: 'pt-media-lyric-source',
             text: '',
-            x_align: Clutter.ActorAlign.END,
+            x_align: Clutter.ActorAlign.START,
             y_align: Clutter.ActorAlign.CENTER,
         });
         this._lyricsSource.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this._lyricsSource.clutter_text.line_wrap = false;
         try {
             this._lyricsSource.clutter_text.set_alignment(
-                Pango.Alignment.RIGHT);
+                Pango.Alignment.LEFT);
         } catch (e) {
             // Versi Pango lama.
         }
         this._lyricsSource.set_width(200);
+
+        // Urutan footer: visualizer, sumber lirik, spacer, switch romaji,
+        // lalu tombol detach/jendela lirik sebagai elemen paling akhir.
+        lyricsFooter.add_child(this._eqArea);
         lyricsFooter.add_child(this._lyricsSource);
+        lyricsFooter.add_child(new St.Widget({x_expand: true}));
+        lyricsFooter.add_child(this._romanizeButton);
+        lyricsFooter.add_child(this._lyricsOpenButton);
         this._lyricsPanel.add_child(lyricsFooter);
         this._expandedRow.add_child(this._lyricsPanel);
 
@@ -1316,7 +1319,7 @@ export class MediaIsland {
             this._lyricsPanel?.visible && this._eqArea);
         if (should && !this._eqTimer) {
             this._eqTimer = GLib.timeout_add(
-                GLib.PRIORITY_DEFAULT, 70, () => this._eqTick());
+                GLib.PRIORITY_DEFAULT, 60, () => this._eqTick());
         } else if (!should && this._eqTimer) {
             GLib.source_remove(this._eqTimer);
             this._eqTimer = 0;
@@ -1375,7 +1378,7 @@ export class MediaIsland {
         if (this._eqArea)
             this._eqArea.queue_repaint();
         this._eqTimer = GLib.timeout_add(
-            GLib.PRIORITY_DEFAULT, 70, () => this._eqTick());
+            GLib.PRIORITY_DEFAULT, 60, () => this._eqTick());
         return GLib.SOURCE_REMOVE;
     }
 

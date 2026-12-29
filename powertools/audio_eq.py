@@ -19,7 +19,9 @@ import time
 
 SAMPLE_RATE = 8000
 FFT_SIZE = 1024
+HOP_SIZE = FFT_SIZE // 2
 FRAME_BYTES = FFT_SIZE * 2
+HOP_BYTES = HOP_SIZE * 2
 BAND_COUNT = 8
 BAND_EDGES = (40, 80, 160, 315, 630, 1250, 2000, 2850, 3800)
 IDLE_SECONDS = 3.0
@@ -109,7 +111,7 @@ def spectrum_frame(
     )
     if rms < 20.0:
         for index in range(BAND_COUNT):
-            smooth[index] *= 0.7
+            smooth[index] *= 0.84
             peaks[index] = None
         return list(smooth)
 
@@ -135,7 +137,7 @@ def spectrum_frame(
     if reference is None:
         reference = loudest
     else:
-        reference = max(loudest, reference - 0.04)
+        reference = max(loudest, reference - 0.025)
     for index in range(BAND_COUNT):
         peaks[index] = reference
 
@@ -144,7 +146,7 @@ def spectrum_frame(
     levels = []
     for index, db in enumerate(dbs):
         level = max(0.0, min(1.0, (db - floor) / span))
-        smooth[index] = smooth[index] * 0.45 + level * 0.55
+        smooth[index] = smooth[index] * 0.55 + level * 0.45
         levels.append(smooth[index])
     return levels
 
@@ -233,13 +235,13 @@ class AudioEq:
                     idle = time.monotonic() - self._last_request
                 if idle > self._idle_seconds:
                     break
-                chunk = process.stdout.read(FRAME_BYTES)
+                chunk = process.stdout.read(HOP_BYTES)
                 if not chunk:
                     break
                 buffer.extend(chunk)
                 while len(buffer) >= FRAME_BYTES:
                     frame = bytes(buffer[:FRAME_BYTES])
-                    del buffer[:FRAME_BYTES]
+                    del buffer[:HOP_BYTES]
                     levels = spectrum_frame(frame, peaks, smooth)
                     with self._lock:
                         self._bands = levels
