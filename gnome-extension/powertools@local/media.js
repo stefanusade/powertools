@@ -27,6 +27,7 @@ import {
     discordOptionFor,
     discordOptionLabel,
 } from './discord_option.js';
+import {parseBluetoothDevices} from './bluetooth.js';
 
 const BUS_PREFIX = 'org.mpris.MediaPlayer2';
 const PLAYER_IFACE = 'org.mpris.MediaPlayer2.Player';
@@ -41,8 +42,10 @@ const LYRICS_PATH = '/io/github/powertools/App/Lyrics';
 const LYRICS_IFACE = 'io.github.powertools.App.Lyrics';
 const LYRICS_POLL_MS = 450;
 const ISLAND_LYRICS_WIDTH = 380;
+const ISLAND_BT_WIDTH = 172;
 const ISLAND_COMPACT_MAX = 760;
 const MEDIA_COL_WIDTH = 300;
+const BLUETOOTH_POLL_MS = 5000;
 
 // playerctld adalah proksi yang meneruskan pemutar lain; kalau ikut dibaca
 // setiap lagu akan muncul dua kali.
@@ -274,6 +277,10 @@ export class MediaIsland {
         this._hoverBlockUntilLeave = false;
         this._pinned = false;
         this._lyricSignature = '';
+        this._btDevices = [];
+        this._btSignature = '';
+        this._btFetchPending = false;
+        this._btLastFetch = 0;
 
         this._hoverWatch = 0;
         this._hoverStart = 0;
@@ -712,6 +719,24 @@ export class MediaIsland {
         this._lyricsPanel.add_child(this._lyricsOpenButton);
         this._expandedRow.add_child(this._lyricsPanel);
 
+        // Kolom kanan: perangkat Bluetooth terhubung + persentase baterai.
+        this._btPanel = makeBox(true, 'pt-media-bt', {
+            visible: false,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._btPanel.set_width(ISLAND_BT_WIDTH);
+        this._btTitle = new St.Label({
+            style_class: 'pt-media-bt-title',
+            text: 'Bluetooth',
+        });
+        this._btPanel.add_child(this._btTitle);
+        this._btRowsBox = makeBox(true, 'pt-media-bt-rows', {
+            x_expand: true,
+        });
+        this._btRowsBox.layout_manager.spacing = 3;
+        this._btPanel.add_child(this._btRowsBox);
+        this._expandedRow.add_child(this._btPanel);
+
         try {
             this._island.connect('notify::height', () => {
                 if (this._shapeArea)
@@ -853,8 +878,10 @@ export class MediaIsland {
             const [px, py] = global.get_pointer();
             debug('pointer', px, py);
         }
-        if (this.enabled)
+        if (this.enabled) {
             this._fetchLyricsState();
+            this._fetchBluetoothState();
+        }
 
         if (this._hoverBlockUntilLeave) {
             const [hx, hy] = global.get_pointer();
@@ -963,12 +990,17 @@ export class MediaIsland {
         const base = Math.round(Math.min(ISLAND_WIDTH,
             Math.max(ISLAND_MIN_WIDTH, monitor.width - 40)));
         if (this._expanded) {
-            if (this._lyricsPanelShouldShow()) {
-                const wide = ISLAND_EXPANDED_PAD_X + MEDIA_COL_WIDTH +
-                    16 + ISLAND_LYRICS_WIDTH + 16;
-                return Math.round(Math.min(monitor.width - 64, wide));
-            }
-            return base;
+            const panels = [];
+            if (this._lyricsPanelShouldShow())
+                panels.push(ISLAND_LYRICS_WIDTH);
+            if (this._btPanelShouldShow())
+                panels.push(ISLAND_BT_WIDTH);
+            if (panels.length === 0)
+                return base;
+            const wide = ISLAND_EXPANDED_PAD_X + MEDIA_COL_WIDTH +
+                16 + panels.reduce((sum, width) => sum + width, 0) +
+                16 * (panels.length - 1) + 16;
+            return Math.round(Math.min(monitor.width - 64, wide));
         }
         if (this._compactCollapsed)
             return Math.round(Math.min(92, monitor.width - 120));
@@ -1128,6 +1160,100 @@ export class MediaIsland {
         this._animateIslandGeometry(target, null, duration);
     }
 
+    _btPanelShouldShow() {
+        return Boolean(
+            this._btDevices.length && this._activeTab?.kind === 'player');
+    }
+
+    _fetchBluetoothState(force = false) {
+        if (this._destroyed || !Gio.DBus.system || this._btFetchPending)
+            return;
+        const now = nowMs();
+        if (!force && now - this._btLastFetch < BLUETOOTH_POLL_MS)
+            return;
+        this._btFetchPending = true;
+        this._btLastFetch = now;
+        try {
+            Gio.DBus.system.call(
+                'org.bluez',
+                '/',
+                'org.freedesktop.DBus.ObjectManager',
+                'GetManagedObjects',
+                null,
+                null,
+                Gio.DBusCallFlags.NONE,
+                1500,
+                null,
+                (bus, result) => {
+                    this._btFetchPending = false;
+                    if (this._destroyed)
+                        return;
+                    let devices = [];
+                    try {
+                        const [objects] = unpack(
+                            bus.call_finish(result), [{}]);
+                        devices = parseBluetoothDevices(objects);
+                    } catch (e) {
+                        devices = [];
+                    }
+                    this._applyBluetoothDevices(devices);
+                });
+        } catch (e) {
+            this._btFetchPending = false;
+        }
+    }
+
+    _applyBluetoothDevices(devices) {
+        const signature = devices
+            .map(device => `${device.path}\u0001${device.name}\u0001${device.percent}`)
+            .join('\u0002');
+        if (signature === this._btSignature)
+            return;
+        this._btSignature = signature;
+        this._btDevices = devices;
+        this._renderBluetoothRows();
+        if (this._shown && !this._transitioning)
+            this._syncLayout(true);
+        else
+            this._updateLyricsUi();
+    }
+
+    _renderBluetoothRows() {
+        if (!this._btRowsBox)
+            return;
+        this._btRowsBox.destroy_all_children();
+        for (const device of this._btDevices) {
+            const row = makeBox(false, 'pt-media-bt-row', {
+                x_expand: true,
+            });
+            row.layout_manager.spacing = 6;
+            row.add_child(new St.Icon({
+                icon_name: 'bluetooth-active-symbolic',
+                icon_size: 12,
+                style_class: 'pt-media-bt-icon',
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+            const name = new St.Label({
+                style_class: 'pt-media-bt-name',
+                text: device.name,
+                x_expand: true,
+                x_align: Clutter.ActorAlign.FILL,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            name.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            name.clutter_text.line_wrap = false;
+            row.add_child(name);
+            const percent = new St.Label({
+                style_class: 'pt-media-bt-pct',
+                text: `${device.percent}%`,
+                x_align: Clutter.ActorAlign.END,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            row.add_child(percent);
+            this._btRowsBox.add_child(row);
+        }
+    }
+
     _applyCompactChildren() {
         if (!this._compactBox)
             return;
@@ -1235,6 +1361,8 @@ export class MediaIsland {
         this._applyCompactChildren();
         this._expandedRow.visible = expanded;
         this._lyricsPanel.visible = Boolean(expanded && panelVisible);
+        if (this._btPanel)
+            this._btPanel.visible = Boolean(expanded && this._btPanelShouldShow());
         this._compactBox.visible = Boolean(
             this._shown && !expanded && compactText);
         if (!expanded) {
@@ -1252,6 +1380,8 @@ export class MediaIsland {
         this._compactBox.visible = true;
         this._applyCompactChildren();
         this._lyricsPanel.visible = this._lyricsPanelShouldShow();
+        if (this._btPanel)
+            this._btPanel.visible = this._btPanelShouldShow();
         this._expandedRow.opacity = toExpanded ? 0 : 255;
         this._compactBox.opacity = toExpanded ? 255 : 0;
         this._lyricsPanel.opacity = 255;
@@ -1630,6 +1760,7 @@ export class MediaIsland {
         this._pollPosition();
         this._fetchDiscordState();
         this._fetchLyricsState();
+        this._fetchBluetoothState();
 
         const now = nowMs();
         if (now - this._lastTabsAt >= WINDOW_SCAN_MS)

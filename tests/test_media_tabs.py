@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tests" / "js" / "tabs_test.js"
 DISCORD_SCRIPT = ROOT / "tests" / "js" / "discord_test.js"
+BLUETOOTH_SCRIPT = ROOT / "tests" / "js" / "bluetooth_test.js"
 
 
 class TabsJsTests(unittest.TestCase):
@@ -36,6 +37,9 @@ class TabsJsTests(unittest.TestCase):
 
     def test_opsi_listening_to_discord(self):
         self._run(DISCORD_SCRIPT)
+
+    def test_parser_baterai_bluetooth(self):
+        self._run(BLUETOOTH_SCRIPT)
 
 
 if __name__ == "__main__":

@@ -105,6 +105,38 @@
     background-color: rgba(255, 255, 255, 0.24);
 }
 
+.pt-media-bt {
+    padding-left: 16px;
+    border-left: 1px solid rgba(255, 255, 255, 0.10);
+    min-height: 72px;
+}
+
+.pt-media-bt-title {
+    font-size: 9px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.38);
+    margin-bottom: 3px;
+}
+
+.pt-media-bt-row {
+    padding: 1px 0;
+}
+
+.pt-media-bt-icon {
+    color: rgba(143, 177, 255, 0.88);
+}
+
+.pt-media-bt-name {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.92);
+}
+
+.pt-media-bt-pct {
+    font-size: 11px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.64);
+}
+
 .pt-media-cover {
     background-color: rgba(255, 255, 255, 0.08);
     background-size: cover;
