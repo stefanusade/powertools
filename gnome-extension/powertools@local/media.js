@@ -749,7 +749,7 @@ export class MediaIsland {
 
         this._romanizeLabel = new St.Label({
             style_class: 'pt-media-romanize-label',
-            text: 'R',
+            text: 'ㅈ -> J',
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
