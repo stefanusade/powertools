@@ -677,21 +677,39 @@ export class MediaIsland {
         if (width <= 0 || height <= 0)
             return;
 
-        const rBottom = Math.min(30, width / 2, height / 2);
-        const rTop = Math.min(18, width / 5, height / 3);
+        // Badan island lebih sempit dari tepi atas. Sudut bawah membulat
+        // convex; sudut atas membentuk fillet cekung yang melengkung keluar
+        // dari badan seperti telinga (inverted border-radius) sampai menyatu
+        // dengan tepi atas.
+        const fillet = Math.min(12, width / 8, height / 3);
+        const bodyLeft = fillet;
+        const bodyRight = width - fillet;
+        const rBottom = Math.min(
+            28, Math.max(0, bodyRight - bodyLeft) / 2, height / 2);
+        const k = 0.5523; // aproksimasi kuartal lingkaran dengan cubic Bezier
 
         cr.newPath();
-        cr.moveTo(rTop, 0);
-        cr.lineTo(width - rTop, 0);
-        // Sudut atas cekung (concave) seperti notch MacBook. Cairo tidak
-        // punya quadraticCurveTo, jadi kurva kuadrat dikonversi ke cubic.
-        cr.curveTo(width - rTop / 3, 0, width, rTop / 3, width, rTop);
-        cr.lineTo(width, height - rBottom);
-        cr.arc(width - rBottom, height - rBottom, rBottom, 0, Math.PI / 2);
-        cr.lineTo(rBottom, height);
-        cr.arc(rBottom, height - rBottom, rBottom, Math.PI / 2, Math.PI);
-        cr.lineTo(0, rTop);
-        cr.curveTo(0, rTop / 3, rTop / 3, 0, rTop, 0);
+        cr.moveTo(0, 0);
+        cr.lineTo(width, 0);
+        // Telinga kanan: tepi atas -> sisi badan kanan.
+        cr.curveTo(
+            width - k * fillet, 0,
+            width - fillet, fillet - k * fillet,
+            width - fillet, fillet);
+        cr.lineTo(width - fillet, height - rBottom);
+        cr.arc(
+            width - fillet - rBottom, height - rBottom,
+            rBottom, 0, Math.PI / 2);
+        cr.lineTo(fillet + rBottom, height);
+        cr.arc(
+            fillet + rBottom, height - rBottom,
+            rBottom, Math.PI / 2, Math.PI);
+        cr.lineTo(fillet, fillet);
+        // Telinga kiri: sisi badan kiri -> tepi atas.
+        cr.curveTo(
+            fillet, fillet - k * fillet,
+            k * fillet, 0,
+            0, 0);
         cr.closePath();
 
         // Warna solid, tanpa gradasi.
