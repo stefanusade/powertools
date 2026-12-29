@@ -57,8 +57,10 @@ const MAX_ART_BYTES = 6 * 1024 * 1024;
 const ART_MAX_AGE_DAYS = 30;
 
 const ISLAND_WIDTH = 304;
-const ISLAND_DETACHED_WIDTH = 320;
 const ISLAND_EXPANDED_PAD_X = 64;
+const DETACHED_MEDIA_WIDTH = 320;
+const ISLAND_DETACHED_WIDTH = ISLAND_EXPANDED_PAD_X +
+    DETACHED_MEDIA_WIDTH;
 const ISLAND_COMPACT_PAD_X = 52;
 const ISLAND_COMPACT_MIN = 190;
 const ISLAND_MIN_WIDTH = 260;
@@ -275,6 +277,8 @@ export class MediaIsland {
         this._lyricSignature = '';
         this._timeCountdown = false;
         this._eqTimer = 0;
+        this._eqBands = null;
+        this._eqRequestPending = false;
         this._btDevices = [];
         this._btSignature = '';
         this._btFetchPending = false;
@@ -798,6 +802,12 @@ export class MediaIsland {
         });
         this._lyricsSource.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this._lyricsSource.clutter_text.line_wrap = false;
+        try {
+            this._lyricsSource.clutter_text.set_alignment(
+                Pango.Alignment.RIGHT);
+        } catch (e) {
+            // Versi Pango lama.
+        }
         this._lyricsSource.set_width(200);
         lyricsFooter.add_child(this._lyricsSource);
         this._lyricsPanel.add_child(lyricsFooter);
@@ -1051,7 +1061,7 @@ export class MediaIsland {
         if (!this._mediaCol || this._destroyed)
             return;
         const width = this._lyricsDetached()
-            ? ISLAND_DETACHED_WIDTH - ISLAND_EXPANDED_PAD_X
+            ? DETACHED_MEDIA_WIDTH
             : MEDIA_COL_WIDTH;
         if (this._mediaColWidthRequested === width)
             return;
@@ -1311,6 +1321,48 @@ export class MediaIsland {
             GLib.source_remove(this._eqTimer);
             this._eqTimer = 0;
         }
+        if (!should)
+            this._eqBands = null;
+    }
+
+    _fetchEqBands() {
+        if (this._destroyed || this._eqRequestPending || !Gio.DBus.session)
+            return;
+        this._eqRequestPending = true;
+        try {
+            Gio.DBus.session.call(
+                APP_ID,
+                LYRICS_PATH,
+                LYRICS_IFACE,
+                'GetEqBands',
+                null,
+                null,
+                Gio.DBusCallFlags.NONE,
+                350,
+                null,
+                (bus, result) => {
+                    this._eqRequestPending = false;
+                    if (this._destroyed)
+                        return;
+                    let bands = null;
+                    try {
+                        const [raw] = unpack(bus.call_finish(result), ['']);
+                        const parsed = JSON.parse(String(raw || '[]'));
+                        if (Array.isArray(parsed) && parsed.length === 8) {
+                            bands = parsed.map(value => clamp(
+                                Number(value) || 0, 0, 1));
+                        }
+                    } catch (e) {
+                        bands = null;
+                    }
+                    this._eqBands = bands;
+                    if (this._eqArea)
+                        this._eqArea.queue_repaint();
+                });
+        } catch (e) {
+            this._eqRequestPending = false;
+            this._eqBands = null;
+        }
     }
 
     _eqTick() {
@@ -1319,6 +1371,7 @@ export class MediaIsland {
             !this._lyricsPanel?.visible) {
             return GLib.SOURCE_REMOVE;
         }
+        this._fetchEqBands();
         if (this._eqArea)
             this._eqArea.queue_repaint();
         this._eqTimer = GLib.timeout_add(
@@ -1337,9 +1390,18 @@ export class MediaIsland {
         const barWidth = Math.max(2, (width - gap * (bars - 1)) / bars);
         const t = nowMs() / 1000;
         const playing = Boolean(this._active?.isPlaying());
+        const live = Array.isArray(this._eqBands) &&
+            this._eqBands.length === bars;
         for (let index = 0; index < bars; index++) {
-            let level = 0.22;
-            if (playing) {
+            let level = 0.16;
+            if (live) {
+                // Spektrum nyata dari monitor keluaran; saat dijeda bar
+                // ditahan rendah supaya tidak terlihat seolah berbunyi.
+                level = playing
+                    ? 0.06 + 0.94 * clamp(this._eqBands[index], 0, 1)
+                    : 0.16;
+            } else if (playing) {
+                // Cadangan kalau penangkap audio tidak tersedia.
                 const wave = Math.sin(t * (2.4 + index * 0.55) + index * 1.4);
                 level = 0.32 + 0.68 * Math.abs(wave);
             }
@@ -2307,11 +2369,22 @@ export class MediaIsland {
                 1200,
                 null,
                 (bus, result) => {
+                    let ok = false;
                     try {
-                        bus.call_finish(result);
+                        [ok] = unpack(bus.call_finish(result), [false]);
                     } catch (e) {
                         debug('OpenLyricsWindow gagal:', e.message);
                         return;
+                    }
+                    if (ok && this._lyricsState) {
+                        // Langsung tampilkan mode media-only 320px tanpa
+                        // menunggu polling status lirik berikutnya.
+                        this._lyricsState = {
+                            ...this._lyricsState,
+                            detached: true,
+                            windowVisible: true,
+                        };
+                        this._syncLayout(true);
                     }
                     this._fetchLyricsState(true);
                 });

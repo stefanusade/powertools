@@ -17,6 +17,7 @@ from gi.repository import Gio, GLib, Gtk
 
 from . import config, dbusutil, ui
 from .apps import UsageStore, load_apps
+from .audio_eq import AudioEq
 from .capture import ClipboardPoller
 from .color import ColorPicker
 from .dbusutil import session_bus
@@ -83,6 +84,9 @@ LYRICS_BUS_XML = """
       <arg type="b" direction="in" name="enabled"/>
       <arg type="b" direction="out" name="ok"/>
     </method>
+    <method name="GetEqBands">
+      <arg type="s" direction="out" name="bands"/>
+    </method>
   </interface>
 </node>
 """
@@ -133,6 +137,7 @@ class PowerToolsApp(Gtk.Application):
         self._lyrics_detached = False
         self._lyrics_dbus_connection: Gio.DBusConnection | None = None
         self._lyrics_dbus_id = 0
+        self._audio_eq = AudioEq()
         self._discord: DiscordPresence | None = None
         self._discord_track = None
         self._discord_position = 0.0
@@ -197,6 +202,7 @@ class PowerToolsApp(Gtk.Application):
         self._shutting_down = True
         self._unregister_lyrics_bus()
         self._unregister_discord_bus()
+        self._audio_eq.stop()
         if self._poller is not None:
             self._poller.stop()
         self._stop_lyrics()
@@ -1128,6 +1134,14 @@ class PowerToolsApp(Gtk.Application):
                     (enabled,) = parameters.unpack()
                     self.set_lyrics_romanize(bool(enabled))
                 invocation.return_value(GLib.Variant("(b)", (bool(ok),)))
+            elif method_name == "GetEqBands":
+                bands = (
+                    self._audio_eq.bands()
+                    if self.cfg.module_enabled("lyrics")
+                    else []
+                )
+                payload = json.dumps(bands, separators=(",", ":"))
+                invocation.return_value(GLib.Variant("(s)", (payload,)))
             else:
                 invocation.return_dbus_error(
                     config.LYRICS_BUS_IFACE,

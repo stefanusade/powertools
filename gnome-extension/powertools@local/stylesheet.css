@@ -22,7 +22,7 @@
 .pt-media-expanded {
     /* Horizontal dilebarkan agar konten tidak mepet tepi; vertikal cukup
        untuk kompensasi lengkungan bahu atas tanpa menyisakan ruang berlebih. */
-    padding: 26px 32px 24px 32px;
+    padding: 20px 32px 24px 32px;
 }
 
 .pt-media-compact {
