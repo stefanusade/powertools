@@ -34,7 +34,7 @@ NEGATIVE_TTL = 6 * 3600
 # Versi aturan pencocokan. Hasil "tidak ditemukan" dari versi lama diabaikan
 # supaya lagu yang dulu gagal dicari otomatis dicoba lagi setelah aturan
 # pencarian diperbaiki, tanpa perlu menghapus cache manual.
-MATCH_VERSION = 2
+MATCH_VERSION = 3
 # Batas kueri cadangan per lagu. Tiap kueri berarti satu permintaan ke LRCLIB,
 # jadi daftarnya harus tetap pendek meski lagunya memang tidak ada.
 MAX_QUERIES = 4
@@ -180,17 +180,253 @@ _DASH_RE = re.compile(r"\s+[-\u2013\u2014]\s+")
 # kolaborasi begitu; hasil pecahannya hanya dipakai sebagai kueri cadangan,
 # jadi nama tunggal seperti "Simon and Garfunkel" tetap dicoba utuh dulu.
 _ARTIST_SPLIT_RE = re.compile(
-    r"\s*(?:&|,|;|\+|\bfeat\.?|\bft\.?|\bwith\b|\bdan\b|\band\b)\s*|\s+x\s+",
+    r"\s*(?:&|,|;|\+|\||/|·|•|\bfeat\.?|\bft\.?|\bwith\b|\bdan\b|\band\b)"
+    r"\s*|\s+x\s+",
     re.IGNORECASE,
 )
 _FOLD_RE = re.compile(r"[^0-9a-z]+")
 # Kanal otomatis YouTube memakai nama "Artis - Topic".
 _TOPIC_RE = re.compile(r"\s*-\s*topic\s*$", re.IGNORECASE)
 
+# Label/agensi yang sering masuk ke field artis MPRIS dari kanal YouTube
+# (bukan nama grup yang dicari LRCLIB). Contoh metadata MV K-pop:
+# artis "SMTOWN", judul "Hearts2Hearts 하츠투하츠 'STYLE' MV".
+_AGENCY_FOLDED = frozenset(
+    {
+        "smtown", "sm", "hybe", "hybelabels", "bighit", "bighitmusic",
+        "belift", "beliftlab", "sourcemusic", "pledis", "pledisentertainment",
+        "ador", "koz", "kozentertainment", "jyp", "jypentertainment",
+        "yg", "ygentertainment", "kq", "kqentertainment", "starship",
+        "starshipentertainment", "mnh", "mnhentertainment", "fnc",
+        "fncentertainment", "cube", "cubeentertainment", "dsp", "dspmedia",
+        "rbw", "wakeone", "stonemusic", "stonemusicentertainment",
+        "mnet", "m2", "1thek", "kbskpop", "sbkpop", "mbckpop",
+        "studiochoom", "mcountdown", "musicbank", "inkigayo",
+        "showchampion", "weeklyidol", "theblacklabel", "source",
+        "p nation", "pnation",
+    }
+)
+_AGENCY_SUFFIXES = ("entertainment", "labels", "label", "official")
+
+_MV_MARKER_RE = re.compile(
+    r"(?:\bm\s*/\s*v\b|\bmv\b|official\s+(?:music\s+)?video|"
+    r"music\s+video|performance\s+(?:video|ver\.?)|dance\s+practice|"
+    r"lyric\s+video|choreography\s+video|special\s+video|teaser)",
+    re.IGNORECASE,
+)
+_MV_QUOTE_PATTERNS = (
+    re.compile(r"“([^”]{1,120})”"),
+    re.compile(r"‘([^’]{1,120})’"),
+    re.compile(r'"([^"]{1,120})"'),
+    re.compile(r"(?<![A-Za-z0-9])'([^']{1,120})'(?=\s|$|[\)\]|,])"),
+)
+_MV_EDGE_RE = re.compile(r"^[\s\-–—:|/·•]+|[\s\-–—:|/·•]+$")
+_CJK_SOUND_RE = re.compile(
+    r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+    r"\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]+"
+)
+_CJK_BRACKET_RE = re.compile(
+    r"[\(\[\{][^\)\]\}]*"
+    r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+    r"\uac00-\ud7af\u1100-\u11ff\u3130-\u318f][^\)\]\}]*[\)\]\}]"
+)
+_NATIVE_RUN_RE = re.compile(
+    r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+    r"\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]+"
+    r"(?:\s+[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+    r"\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]+)*"
+)
+_BRACKET_RE = re.compile(r"[\(\[\{]([^\)\]\}]*)[\)\]\}]")
+
 
 def _fold(value: str) -> str:
     """Bentuk kasar untuk nama: huruf kecil, tanpa spasi/tanda."""
     return _FOLD_RE.sub("", str(value or "").casefold())
+
+
+def _agency_like(value: str) -> bool:
+    compact = _fold(value)
+    if not compact:
+        return False
+    return (
+        compact in _AGENCY_FOLDED
+        or compact.endswith(_AGENCY_SUFFIXES)
+    )
+
+
+def _strip_agency_brackets(value: str) -> str:
+    def repl(match: re.Match[str]) -> str:
+        return " " if _agency_like(match.group(1)) else match.group(0)
+
+    return normalize_text(_BRACKET_RE.sub(repl, value))
+
+
+def _artist_has_agency(artist: str) -> bool:
+    text = normalize_text(artist)
+    if not text:
+        return False
+    for raw in _ARTIST_SPLIT_RE.split(text):
+        if _agency_like(raw):
+            return True
+    for inner in _BRACKET_RE.findall(text):
+        if _agency_like(inner):
+            return True
+    return False
+
+
+def _metadata_artists(artist: str) -> list[str]:
+    """Nama artis dari metadata setelah kanal agensi dipisahkan."""
+    text = normalize_text(artist)
+    if not text:
+        return []
+    text = _TOPIC_RE.sub("", text) or text
+    text = _strip_agency_brackets(text)
+    names: list[str] = []
+    for raw in _ARTIST_SPLIT_RE.split(text):
+        part = normalize_text(raw)
+        if (
+            len(part) >= 2
+            and not _agency_like(part)
+            and part not in names
+        ):
+            names.append(part)
+    return names
+
+
+def _artist_variants(name: str) -> list[str]:
+    """Varian nama artis dari judul MV: Latin dulu, lalu aksara asli."""
+    text = normalize_text(name)
+    if not text:
+        return []
+    variants: list[str] = []
+
+    def add(value: str) -> None:
+        value = _MV_EDGE_RE.sub("", normalize_text(value))
+        if (
+            len(value) >= 2
+            and not _agency_like(value)
+            and value not in variants
+        ):
+            variants.append(value)
+
+    latin_source = _CJK_BRACKET_RE.sub(" ", text)
+    latin = _CJK_SOUND_RE.sub(" ", latin_source)
+    add(latin)
+
+    natives = [
+        normalize_text(part)
+        for part in _NATIVE_RUN_RE.findall(text)
+        if normalize_text(part)
+    ]
+    if natives:
+        add(" ".join(natives))
+    add(text)
+    return variants
+
+
+def _quoted_mv_song(title: str) -> tuple[str, int, int] | None:
+    best: re.Match[str] | None = None
+    for pattern in _MV_QUOTE_PATTERNS:
+        match = pattern.search(title)
+        if match is None:
+            continue
+        if best is None or match.start() < best.start():
+            best = match
+    if best is None:
+        return None
+    return normalize_text(best.group(1)), best.start(), best.end()
+
+
+def _mv_prefix_artists(prefix: str) -> list[str]:
+    text = normalize_text(prefix)
+    if not text:
+        return []
+    text = _strip_agency_brackets(text)
+    # Buang penanda "Official MV"/"M/V" yang kadang menempel di sisi artis.
+    text = re.sub(
+        r"^[\[\(]?(?:official\s+)?(?:mv|m/v|music\s+video)"
+        r"[\]\)]?\s*[-–—:|/]*\s*",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(
+        r"\s*[-–—:|/]+\s*(?:official|mv|m/v)\s*$",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # Kalau agensi ditulis terpisah dengan "|" atau "/", ambil nama grupnya.
+    segments = [
+        normalize_text(part)
+        for part in re.split(r"[|/·•]", text)
+        if normalize_text(part)
+    ]
+    if len(segments) > 1:
+        labels = [part for part in segments if not _agency_like(part)]
+        if labels:
+            text = " ".join(labels)
+    return _artist_variants(text)
+
+
+def mv_title_info(title: str, artist: str) -> tuple[str, list[str]] | None:
+    """Ambil (judul lagu, varian artis) dari judul MV YouTube.
+
+    Judul MV K-pop biasanya berbentuk
+    ``Hearts2Hearts 하츠투하츠 'STYLE' MV``: judul lagu ada di dalam tanda
+    kutip, sementara nama grup dan aksara Hangul ada di depannya. Field artis
+    MPRIS malah sering berisi nama agensi/kanal (mis. ``SMTOWN``).
+    """
+    text = normalize_text(title)
+    if not text:
+        return None
+    marker = bool(_MV_MARKER_RE.search(text))
+    agency_artist = _artist_has_agency(artist)
+    if not marker and not agency_artist:
+        return None
+
+    quoted = _quoted_mv_song(text)
+    if quoted is not None:
+        song, start, _end = quoted
+        track = _MV_EDGE_RE.sub("", clean_title(song))
+        if track:
+            variants = _mv_prefix_artists(text[:start])
+            if variants:
+                return track, variants
+
+    if not marker:
+        return None
+    # Fallback judul MV tanpa tanda kutip: "Artis - Judul M/V".
+    stripped = _MV_MARKER_RE.sub(" ", text)
+    stripped = re.sub(r"[\(\[\{]\s*[\)\]\}]", " ", stripped)
+    stripped = _MV_EDGE_RE.sub("", normalize_text(stripped))
+    cleaned = clean_title(stripped)
+    parts = [
+        normalize_text(part)
+        for part in _DASH_RE.split(cleaned)
+        if normalize_text(part)
+    ]
+    if len(parts) != 2:
+        return None
+    left, right = parts
+    meta_artists = _metadata_artists(artist)
+
+    def matches_meta(value: str) -> bool:
+        folded = _fold(value)
+        if not folded:
+            return False
+        return any(
+            folded == _fold(name) or folded in _fold(name) or _fold(name) in folded
+            for name in meta_artists
+        )
+
+    if matches_meta(right) and not matches_meta(left):
+        left, right = right, left
+    track = _MV_EDGE_RE.sub("", clean_title(right))
+    variants = _mv_prefix_artists(left)
+    if track and variants:
+        return track, variants
+    return None
 
 
 def artist_parts(artist: str) -> list[str]:
@@ -255,21 +491,64 @@ def search_queries(title: str, artist: str) -> list[tuple[str, str]]:
         if item not in queries and len(queries) < MAX_QUERIES:
             queries.append(item)
 
-    base = clean_title(title) or normalize_text(title)
+    raw_artist = normalize_text(artist)
     # Kanal "Artis - Topic" bukan nama artis yang dipakai LRCLIB.
-    artist = _TOPIC_RE.sub("", artist) or artist
-    add(base, artist)
+    artist_clean = _TOPIC_RE.sub("", raw_artist) or raw_artist
+    has_agency = _artist_has_agency(raw_artist)
+    meta_artists = _metadata_artists(raw_artist)
+    if has_agency:
+        primary_artist = meta_artists[0] if meta_artists else ""
+    else:
+        primary_artist = artist_clean
 
-    split = title_artist_split(base, artist)
+    # Judul MV YouTube K-pop: ambil judul lagu dari tanda kutip dan nama
+    # grup dari teks sebelumnya; nama agensi di metadata dibuang.
+    mv = mv_title_info(title, raw_artist)
+    if mv is not None:
+        mv_track, derived = mv
+        artist_candidates: list[str] = []
+
+        def add_artist(name: str) -> None:
+            if not name or _agency_like(name):
+                return
+            for variant in _artist_variants(name):
+                if variant not in artist_candidates:
+                    artist_candidates.append(variant)
+
+        for name in derived:
+            add_artist(name)
+        for name in meta_artists[:2]:
+            add_artist(name)
+        if not artist_candidates and primary_artist:
+            add_artist(primary_artist)
+
+        if artist_candidates:
+            add(mv_track, artist_candidates[0])
+            # Kueri tanpa artis hanya dipakai lewat /api/search sebagai
+            # cadangan saat nama grup di judul memakai aksara asli.
+            add(mv_track, "")
+            for name in artist_candidates[1:]:
+                add(mv_track, name)
+        else:
+            add(mv_track, "")
+        return queries
+
+    base = clean_title(title) or normalize_text(title)
+    add(base, primary_artist)
+
+    split = title_artist_split(base, primary_artist)
     if split is not None:
         track, extra = split
-        add(track, artist)
+        add(track, primary_artist)
         add(track, extra)
 
-    add(latin_fallback(base), artist)
+    add(latin_fallback(base), primary_artist)
 
-    parts = artist_parts(artist)
-    for part in parts:
+    parts = artist_parts(primary_artist)
+    extras = meta_artists if has_agency else parts
+    for part in extras:
+        if part == primary_artist:
+            continue
         add(base, part)
         if split is not None:
             add(split[0], part)
@@ -277,8 +556,8 @@ def search_queries(title: str, artist: str) -> list[tuple[str, str]]:
     # LRCLIB mencocokkan nama artis apa adanya, jadi "A2O LITE" dan
     # "A2OLITE" dianggap dua artis berbeda. Versi tanpa spasi dicoba terakhir,
     # dan hanya untuk artis tunggal (bukan daftar gabungan).
-    compact = re.sub(r"\s+", "", artist)
-    if not parts and compact and compact != artist:
+    compact = re.sub(r"\s+", "", primary_artist)
+    if len(extras) <= 1 and compact and compact != primary_artist:
         add(base, compact)
         if split is not None:
             add(split[0], compact)
@@ -956,6 +1235,10 @@ def _lookup(
     first_title, first_artist = queries[0]
 
     for index, (track, who) in enumerate(queries):
+        # /api/get mewajibkan artist_name; kueri tanpa artis hanya untuk
+        # /api/search dan diperiksa dengan _plausible (judul + durasi).
+        if not who:
+            continue
         # Album hanya ikut pada kueri pertama. Nama album dari YouTube Music
         # sering tidak sama dengan yang diunggah ke LRCLIB, jadi kueri
         # cadangan tidak boleh ikut tersaring karenanya.
@@ -967,8 +1250,9 @@ def _lookup(
         found = _search_records(track, who)
         record = _pick_record(found, track, who, duration)
         # Kueri pertama masih dipercaya apa adanya; kueri longgar harus lolos
-        # pemeriksaan kewajaran supaya tidak mengambil lagu lain.
-        if (track, who) == (first_title, first_artist):
+        # pemeriksaan kewajaran supaya tidak mengambil lagu lain. Kueri tanpa
+        # artis juga tidak boleh dipercaya buta.
+        if (track, who) == (first_title, first_artist) and who:
             ok = _has_lyrics(record)
         else:
             ok = _plausible(record, track, who, duration)

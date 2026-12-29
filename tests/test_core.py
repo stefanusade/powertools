@@ -670,6 +670,86 @@ class LyricsTests(unittest.TestCase):
         )
         self.assertEqual(search_queries("NEON", "A2O"), [("NEON", "A2O")])
 
+    def test_judul_mv_kpop_dan_nama_agensi(self):
+        from powertools.lyrics import search_queries
+
+        queries = search_queries(
+            "Hearts2Hearts 하츠투하츠 'STYLE' MV", "SMTOWN"
+        )
+        self.assertEqual(queries[0], ("STYLE", "Hearts2Hearts"))
+        self.assertEqual(queries[1], ("STYLE", ""))
+        self.assertIn(("STYLE", "하츠투하츠"), queries)
+        self.assertTrue(all(who != "SMTOWN" for _track, who in queries))
+
+        self.assertEqual(
+            search_queries("BABYMONSTER - ‘SHEESH’ M/V", "YG ENTERTAINMENT"),
+            [("SHEESH", "BABYMONSTER"), ("SHEESH", "")],
+        )
+        self.assertEqual(
+            search_queries(
+                "BTS (방탄소년단) 'Fake Love' Official MV",
+                "HYBE LABELS",
+            )[0],
+            ("Fake Love", "BTS"),
+        )
+        self.assertEqual(
+            search_queries(
+                "(G)I-DLE (여자아이들) 'Super Lady' MV",
+                "Cube Entertainment",
+            )[0],
+            ("Super Lady", "(G)I-DLE"),
+        )
+        self.assertEqual(
+            search_queries(
+                "Girls' Generation 소녀시대 'FOREVER 1' MV",
+                "SMTOWN",
+            )[0],
+            ("FOREVER 1", "Girls' Generation"),
+        )
+        # Artis gabungan grup + agensi dibersihkan sebelum kueri pertama.
+        self.assertEqual(
+            search_queries("STYLE", "Hearts2Hearts / SMTOWN"),
+            [("STYLE", "Hearts2Hearts")],
+        )
+
+    def test_mv_kpop_agensi_tidak_dikirim_ke_api_get(self):
+        from unittest import mock
+
+        from powertools import lyrics
+
+        record = {
+            "id": 31,
+            "trackName": "STYLE",
+            "artistName": "Hearts2Hearts",
+            "duration": 224,
+            "syncedLyrics": "[00:01.00]halo",
+        }
+        calls = []
+
+        def fake(path, params):
+            calls.append((path, dict(params)))
+            if path == "/api/get" and params.get("artist_name") == "Hearts2Hearts":
+                return record
+            if path == "/api/get":
+                raise lyrics._NotFound()
+            return []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(lyrics, "_request_json", side_effect=fake):
+                result = lyrics.fetch_lyrics(
+                    "Hearts2Hearts 하츠투하츠 'STYLE' MV",
+                    "SMTOWN",
+                    "",
+                    224,
+                    Path(tmp),
+                )
+        self.assertIsNotNone(result)
+        self.assertEqual(result.artist, "Hearts2Hearts")
+        gets = [params for path, params in calls if path == "/api/get"]
+        self.assertTrue(gets)
+        self.assertTrue(all(params.get("artist_name") for params in gets))
+        self.assertTrue(all(params.get("artist_name") != "SMTOWN" for params in gets))
+
     def test_kueri_berurutan_dari_ketat_ke_longgar(self):
         from powertools.lyrics import search_queries
 
