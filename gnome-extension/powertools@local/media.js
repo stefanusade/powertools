@@ -262,6 +262,9 @@ export class MediaIsland {
         this._leftAt = 0;
         this._lastPositionPoll = 0;
         this._widthAnimId = 0;
+        this._transitioning = false;
+        this._transitionGen = 0;
+        this._suppressSync = false;
 
         this._hoverWatch = 0;
         this._hoverStart = 0;
@@ -388,7 +391,9 @@ export class MediaIsland {
         this._shapeArea.connect('repaint', area => this._drawIslandShape(area));
         this._island.add_child(this._shapeArea);
 
-        this._contentBox = makeBox(true, 'pt-media-content', {
+        this._contentBox = new St.Widget({
+            layout_manager: new Clutter.BinLayout(),
+            style_class: 'pt-media-content',
             x_expand: true,
             y_expand: true,
         });
@@ -396,6 +401,7 @@ export class MediaIsland {
 
         this._expandedRow = makeBox(false, 'pt-media-expanded', {
             x_expand: true,
+            y_expand: true,
             visible: false,
         });
         this._expandedRow.layout_manager.spacing = 16;
@@ -409,6 +415,7 @@ export class MediaIsland {
 
         this._compactBox = makeBox(false, 'pt-media-compact', {
             x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
             visible: false,
         });
         this._compactLyric = new St.Label({
@@ -881,7 +888,7 @@ export class MediaIsland {
             monitor.width - 120, desired));
     }
 
-    _positionWithWidth(width) {
+    _positionWithSize(width, height = null) {
         if (!this._island)
             return;
         const monitor = Main.layoutManager.primaryMonitor;
@@ -891,6 +898,11 @@ export class MediaIsland {
             Math.min(monitor.width - 24, width)));
         if (this._island.width !== clamped)
             this._island.set_width(clamped);
+        if (height !== null && height > 0) {
+            const fixedHeight = Math.round(height);
+            if (this._island.height !== fixedHeight)
+                this._island.set_height(fixedHeight);
+        }
 
         const panelHeight = Main.panel?.height ?? 0;
         const panelAtTop = this._panelAtTop();
@@ -914,33 +926,92 @@ export class MediaIsland {
         }
     }
 
+    _positionWithWidth(width) {
+        this._positionWithSize(width, null);
+    }
+
+    _preferredHeight(widget) {
+        try {
+            const [, natural] = widget.get_preferred_height(-1);
+            return Math.max(32, Math.ceil(natural));
+        } catch (e) {
+            return 36;
+        }
+    }
+
     _positionIsland() {
         this._positionWithWidth(this._targetIslandWidth());
     }
 
-    _animateIslandWidth(target, duration = 320) {
+    _animateIslandGeometry(targetWidth, targetHeight, duration = 380,
+                           {overshoot = false, onDone = null} = {}) {
         if (!this._island)
             return;
         if (this._widthAnimId) {
             GLib.source_remove(this._widthAnimId);
             this._widthAnimId = 0;
         }
-        const from = this._island.width || target;
-        if (!this._shown || duration <= 0 || Math.abs(from - target) < 1) {
-            this._positionWithWidth(target);
+        const fromW = this._island.width || targetWidth;
+        const fromH = targetHeight != null
+            ? (this._island.height || targetHeight)
+            : null;
+        const finish = () => {
+            if (this._destroyed || !this._island)
+                return;
+            if (targetHeight != null) {
+                try {
+                    this._island.set_height(-1);
+                } catch (e) {
+                    // Abaikan.
+                }
+            }
+            this._positionWithWidth(targetWidth);
+            if (onDone)
+                onDone();
+        };
+        const sameWidth = Math.abs(fromW - targetWidth) < 1;
+        const sameHeight = targetHeight == null || fromH == null ||
+            Math.abs(fromH - targetHeight) < 1;
+        if (!this._shown || duration <= 0 || (sameWidth && sameHeight)) {
+            if (targetHeight != null) {
+                try {
+                    this._island.set_height(Math.round(targetHeight));
+                } catch (e) {
+                    // Abaikan.
+                }
+            }
+            finish();
             return;
         }
         const start = nowMs();
+        const ease = t => {
+            if (!overshoot)
+                return 1 - Math.pow(1 - t, 4);
+            // Sedikit overshoot agar gerakan menyusut/memanjang terasa
+            // kenyal seperti cairan, bukan linear kaku.
+            const c1 = 1.05;
+            const c3 = c1 + 1;
+            return 1 + c3 * Math.pow(t - 1, 3) +
+                c1 * Math.pow(t - 1, 2);
+        };
         const step = () => {
             this._widthAnimId = 0;
             if (this._destroyed || !this._island)
                 return GLib.SOURCE_REMOVE;
             const t = clamp((nowMs() - start) / duration, 0, 1);
-            const eased = 1 - Math.pow(1 - t, 3);
-            this._positionWithWidth(from + (target - from) * eased);
+            const e = ease(t);
+            const width = fromW + (targetWidth - fromW) * e;
+            if (fromH !== null && targetHeight != null) {
+                const height = fromH + (targetHeight - fromH) * e;
+                this._positionWithSize(width, height);
+            } else {
+                this._positionWithWidth(width);
+            }
             if (t < 1) {
                 this._widthAnimId = GLib.timeout_add(
                     GLib.PRIORITY_DEFAULT, 16, step);
+            } else {
+                finish();
             }
             return GLib.SOURCE_REMOVE;
         };
@@ -948,15 +1019,15 @@ export class MediaIsland {
             GLib.PRIORITY_DEFAULT, 16, step);
     }
 
-    _updateLyricsUi() {
+    _animateIslandWidth(target, duration = 320) {
+        this._animateIslandGeometry(target, null, duration);
+    }
+
+    _updateLyricsText() {
         if (!this._expandedRow || this._destroyed)
             return;
         const state = this._lyricsState;
-        const panelVisible = this._lyricsPanelShouldShow();
-        const expanded = Boolean(this._shown && this._expanded);
-        const compactText = this._compactLyricText();
-
-        if (panelVisible) {
+        if (this._lyricsPanelShouldShow()) {
             const current = String(
                 state?.current || state?.status || '').trim();
             const next = String(state?.next || '').trim();
@@ -964,13 +1035,64 @@ export class MediaIsland {
             this._lyricNext.text = next;
             this._lyricNext.visible = Boolean(next);
         }
+        const compactText = this._compactLyricText();
         if (this._compactLyric.text !== compactText)
             this._compactLyric.text = compactText;
+    }
 
+    _updateLyricsUi() {
+        if (!this._expandedRow || this._destroyed)
+            return;
+        this._updateLyricsText();
+        if (this._transitioning)
+            return;
+        const panelVisible = this._lyricsPanelShouldShow();
+        const expanded = Boolean(this._shown && this._expanded);
+        const compactText = this._compactLyricText();
         this._expandedRow.visible = expanded;
         this._lyricsPanel.visible = Boolean(expanded && panelVisible);
         this._compactBox.visible = Boolean(
             this._shown && !expanded && compactText);
+        if (!expanded) {
+            this._expandedRow.opacity = 255;
+            this._compactBox.opacity = 255;
+        }
+    }
+
+    _prepareTransition(toExpanded) {
+        this._transitionGen += 1;
+        this._transitioning = true;
+        this._expandedRow.remove_all_transitions();
+        this._compactBox.remove_all_transitions();
+        this._expandedRow.visible = true;
+        this._compactBox.visible = true;
+        this._lyricsPanel.visible = this._lyricsPanelShouldShow();
+        this._expandedRow.opacity = toExpanded ? 0 : 255;
+        this._compactBox.opacity = toExpanded ? 255 : 0;
+        this._lyricsPanel.opacity = 255;
+        this._updateLyricsText();
+    }
+
+    _finishTransition(toExpanded) {
+        this._transitioning = false;
+        this._expandedRow.remove_all_transitions();
+        this._compactBox.remove_all_transitions();
+        this._expandedRow.opacity = 255;
+        this._compactBox.opacity = 255;
+        this._expandedRow.visible = Boolean(toExpanded);
+        this._compactBox.visible = !toExpanded;
+        try {
+            this._island.set_height(-1);
+        } catch (e) {
+            // Abaikan.
+        }
+        this._updateLyricsUi();
+        if (!toExpanded && !this._compactLyricText()) {
+            this._hide();
+            return;
+        }
+        this._positionWithWidth(this._targetIslandWidth());
+        this._queueShapeRepaint();
     }
 
     _queueShapeRepaint() {
@@ -995,6 +1117,12 @@ export class MediaIsland {
         this._expanded = false;
         this._autoHideAt = 0;
         this._leftAt = 0;
+        this._transitioning = false;
+        try {
+            this._island.set_height(-1);
+        } catch (e) {
+            // Abaikan.
+        }
         this._island.remove_all_transitions();
         this._island.visible = true;
         this._island.opacity = 255;
@@ -1014,6 +1142,10 @@ export class MediaIsland {
     _syncLayout(animate = true) {
         if (!this._island)
             return;
+        if (this._transitioning) {
+            this._updateLyricsText();
+            return;
+        }
         const state = this._lyricsState;
         const compactText = this._compactLyricText();
         const wantCompact = Boolean(
@@ -1035,15 +1167,16 @@ export class MediaIsland {
         const panelWas = this._lyricsPanel?.visible;
         this._updateLyricsUi();
         const panelNow = this._lyricsPanel?.visible;
-        if (animate && this._shown)
-            this._animateIslandWidth(target, panelWas !== panelNow ? 360 : 280);
-        else
+        if (animate && this._shown) {
+            this._animateIslandGeometry(
+                target, null, panelWas !== panelNow ? 360 : 280);
+        } else {
             this._positionWithWidth(target);
+        }
         if (this._shapeArea)
             this._shapeArea.queue_repaint();
     }
 
-    // ------------------------------------------------------------- tampil/hide
     _show(reason) {
         if (this._destroyed || !this.enabled)
             return;
@@ -1057,17 +1190,14 @@ export class MediaIsland {
         const now = nowMs();
         const firstShow = !this._shown;
         const wasExpanded = this._expanded;
-        if (!firstShow)
-            this._expanded = true;
-        this._refresh(true);
-        if (!this._hasVisiblePlayer())
-            return;
-
-        this._shown = true;
-        this._expanded = true;
-        this._leftAt = 0;
 
         if (firstShow) {
+            this._refresh(true);
+            if (!this._hasVisiblePlayer())
+                return;
+            this._shown = true;
+            this._expanded = true;
+            this._leftAt = 0;
             this._island.remove_all_transitions();
             this._island.opacity = 255;
             this._island.set_scale(0.88, 0.58);
@@ -1088,11 +1218,43 @@ export class MediaIsland {
             console.log('[powertools-media] tampil:', reason,
                 this._activeTab?.label ?? '-');
         } else if (!wasExpanded) {
-            this._syncLayout(true);
+            this._expanded = true;
+            this._shown = true;
+            this._leftAt = 0;
+            const previousSync = this._suppressSync;
+            this._suppressSync = true;
+            this._refresh(true);
+            this._suppressSync = previousSync;
+            const targetW = this._targetIslandWidth();
+            this._prepareTransition(true);
+            const targetH = this._preferredHeight(this._expandedRow);
+            this._expandedRow.ease({
+                opacity: 255,
+                duration: 300,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+            this._compactBox.ease({
+                opacity: 0,
+                duration: 170,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+            const gen = this._transitionGen;
+            this._animateIslandGeometry(targetW, targetH, 430, {
+                overshoot: true,
+                onDone: () => {
+                    if (gen !== this._transitionGen)
+                        return;
+                    this._finishTransition(true);
+                },
+            });
             this._startUiTimer();
             console.log('[powertools-media] expand:', reason,
                 this._activeTab?.label ?? '-');
         } else {
+            this._expanded = true;
+            this._shown = true;
+            this._leftAt = 0;
+            this._refresh(true);
             this._syncLayout(true);
         }
 
@@ -1112,7 +1274,29 @@ export class MediaIsland {
         this._dragging = false;
         this._stopUiTimer();
         this._cancelHover();
-        this._syncLayout(true);
+
+        const targetW = this._targetIslandWidth();
+        this._prepareTransition(false);
+        const targetH = this._preferredHeight(this._compactBox);
+        this._expandedRow.ease({
+            opacity: 0,
+            duration: 190,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+        this._compactBox.ease({
+            opacity: 255,
+            duration: 300,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+        const gen = this._transitionGen;
+        this._animateIslandGeometry(targetW, targetH, 440, {
+            overshoot: true,
+            onDone: () => {
+                if (gen !== this._transitionGen)
+                    return;
+                this._finishTransition(false);
+            },
+        });
         console.log('[powertools-media] minimize lirik');
     }
 
@@ -1124,11 +1308,24 @@ export class MediaIsland {
         this._autoHideAt = 0;
         this._leftAt = 0;
         this._dragging = false;
+        this._transitionGen += 1;
+        this._transitioning = false;
         this._stopUiTimer();
         this._cancelHover();
         if (this._widthAnimId) {
             GLib.source_remove(this._widthAnimId);
             this._widthAnimId = 0;
+        }
+        if (this._expandedRow)
+            this._expandedRow.remove_all_transitions();
+        if (this._compactBox)
+            this._compactBox.remove_all_transitions();
+        this._expandedRow.opacity = 255;
+        this._compactBox.opacity = 255;
+        try {
+            this._island.set_height(-1);
+        } catch (e) {
+            // Abaikan.
         }
         this._updateLyricsUi();
         this._island.remove_all_transitions();
@@ -1379,7 +1576,7 @@ export class MediaIsland {
         }
         if (force || (this._shown && changed))
             this._render(tabs, tab);
-        if (this._shown)
+        if (this._shown && !this._suppressSync)
             this._syncLayout(true);
     }
 
