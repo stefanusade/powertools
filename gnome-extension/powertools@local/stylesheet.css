@@ -114,7 +114,7 @@
     border: 1px solid rgba(255, 255, 255, 0.10);
     border-radius: 99px;
     background-color: rgba(255, 255, 255, 0.07);
-    min-height: 26px;
+    min-height: 20px;
 }
 
 .pt-media-bt-gauge {
@@ -168,8 +168,8 @@
 }
 
 .pt-media-discord {
-    width: 34px;
-    height: 34px;
+    width: 28px;
+    height: 28px;
     padding: 0;
     border: 2px solid #b69cff;
     border-radius: 99px;

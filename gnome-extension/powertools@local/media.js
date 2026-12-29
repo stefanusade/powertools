@@ -633,7 +633,8 @@ export class MediaIsland {
         // + badge pill gauge baterai perangkat Bluetooth.
         this._discordRow = makeBox(false, 'pt-media-discord-row', {
             visible: false,
-            x_align: Clutter.ActorAlign.CENTER,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
         });
         this._discordRow.layout_manager.spacing = 8;
         this._discordIconOff = new Gio.FileIcon({
@@ -644,7 +645,7 @@ export class MediaIsland {
         });
         this._discordIcon = new St.Icon({
             gicon: this._discordIconOff,
-            icon_size: 16,
+            icon_size: 14,
             style_class: 'pt-media-discord-icon',
         });
         this._discordButton = new St.Button({
@@ -1237,8 +1238,8 @@ export class MediaIsland {
             const gauge = new St.Widget({
                 layout_manager: new Clutter.BinLayout(),
                 style_class: 'pt-media-bt-gauge',
-                width: 24,
-                height: 24,
+                width: 20,
+                height: 20,
                 y_align: Clutter.ActorAlign.CENTER,
             });
             const area = new St.DrawingArea({
@@ -1251,7 +1252,7 @@ export class MediaIsland {
             const icon = new St.Icon({
                 icon_name: device.icon || 'bluetooth-active-symbolic',
                 fallback_icon_name: 'bluetooth-active-symbolic',
-                icon_size: 11,
+                icon_size: 10,
                 style_class: 'pt-media-bt-gauge-icon',
                 x_align: Clutter.ActorAlign.CENTER,
                 y_align: Clutter.ActorAlign.CENTER,
