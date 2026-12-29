@@ -676,14 +676,15 @@ export class MediaIsland {
         cr.newPath();
         cr.moveTo(rTop, 0);
         cr.lineTo(width - rTop, 0);
-        // Sudut atas cekung (concave) seperti notch MacBook.
-        cr.quadraticCurveTo(width, 0, width, rTop);
+        // Sudut atas cekung (concave) seperti notch MacBook. Cairo tidak
+        // punya quadraticCurveTo, jadi kurva kuadrat dikonversi ke cubic.
+        cr.curveTo(width - rTop / 3, 0, width, rTop / 3, width, rTop);
         cr.lineTo(width, height - rBottom);
         cr.arc(width - rBottom, height - rBottom, rBottom, 0, Math.PI / 2);
         cr.lineTo(rBottom, height);
         cr.arc(rBottom, height - rBottom, rBottom, Math.PI / 2, Math.PI);
         cr.lineTo(0, rTop);
-        cr.quadraticCurveTo(0, 0, rTop, 0);
+        cr.curveTo(0, rTop / 3, rTop / 3, 0, rTop, 0);
         cr.closePath();
 
         // Warna solid, tanpa gradasi.
@@ -972,6 +973,17 @@ export class MediaIsland {
             this._shown && !expanded && compactText);
     }
 
+    _queueShapeRepaint() {
+        if (!this._shapeArea || this._destroyed)
+            return;
+        this._shapeArea.queue_repaint();
+        GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            if (!this._destroyed && this._shapeArea)
+                this._shapeArea.queue_repaint();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _enterCompact() {
         if (this._destroyed || !this._island || !this.enabled)
             return;
@@ -988,6 +1000,7 @@ export class MediaIsland {
         this._island.opacity = 255;
         this._updateLyricsUi();
         this._positionWithWidth(this._targetIslandWidth());
+        this._queueShapeRepaint();
         this._island.set_scale(0.94, 0.9);
         this._island.ease({
             scale_x: 1,
@@ -1060,6 +1073,7 @@ export class MediaIsland {
             this._island.set_scale(0.88, 0.58);
             this._island.visible = true;
             this._updateLyricsUi();
+            this._queueShapeRepaint();
             const target = this._targetIslandWidth();
             this._positionWithWidth(Math.min(
                 target, Math.max(ISLAND_MIN_WIDTH, Math.round(target * 0.55))));
