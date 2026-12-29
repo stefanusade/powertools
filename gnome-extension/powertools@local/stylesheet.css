@@ -20,15 +20,15 @@
 }
 
 .pt-media-expanded {
-    padding: 10px 16px 14px 16px;
+    padding: 16px 24px 18px 24px;
 }
 
 .pt-media-compact {
-    padding: 5px 18px 3px 18px;
+    padding: 10px 26px 7px 26px;
 }
 
 .pt-media-compact-handle {
-    padding: 4px 12px 4px 12px;
+    padding: 6px 16px 6px 16px;
 }
 
 .pt-media-compact-lyric {
@@ -36,11 +36,13 @@
     font-weight: 600;
     color: #ffffff;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+    text-align: center;
 }
 
 .pt-media-compact-toggle {
     min-height: 14px;
     padding: 0 10px;
+    margin-top: 2px;
     border: none;
     border-radius: 99px;
     background-color: transparent;

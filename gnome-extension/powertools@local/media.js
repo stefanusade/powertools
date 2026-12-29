@@ -57,7 +57,10 @@ const HIDE_GRACE_MS = 700;
 const MAX_ART_BYTES = 6 * 1024 * 1024;
 const ART_MAX_AGE_DAYS = 30;
 
-const ISLAND_WIDTH = 384;
+const ISLAND_WIDTH = 400;
+const ISLAND_EXPANDED_PAD_X = 48;
+const ISLAND_COMPACT_PAD_X = 52;
+const ISLAND_COMPACT_MIN = 190;
 const ISLAND_MIN_WIDTH = 260;
 const ISLAND_MARGIN_TOP = 0;
 const HOT_HALF_WIDTH = 170;
@@ -413,7 +416,7 @@ export class MediaIsland {
         this._mediaCol = makeBox(true, 'pt-media-col', {
             x_expand: true,
         });
-        this._mediaCol.set_width(ISLAND_WIDTH - 32);
+        this._mediaCol.set_width(ISLAND_WIDTH - ISLAND_EXPANDED_PAD_X);
         this._expandedRow.add_child(this._mediaCol);
 
         this._compactBox = makeBox(true, 'pt-media-compact', {
@@ -946,11 +949,24 @@ export class MediaIsland {
             return base;
         }
         if (this._compactCollapsed)
-            return Math.round(Math.min(76, monitor.width - 120));
+            return Math.round(Math.min(92, monitor.width - 120));
         const text = this._compactLyricText();
         if (!text)
             return base;
-        const desired = Math.max(260, 170 + text.length * 7);
+        let textWidth = 0;
+        try {
+            // Ukur lebar teks asli agar pill melebar/menyempit mengikuti
+            // panjang baris lirik, bukan sekadar perkiraan jumlah huruf.
+            const [, natural] = this._compactLyric.get_preferred_width(-1);
+            textWidth = Number(natural) || 0;
+        } catch (e) {
+            textWidth = 0;
+        }
+        if (textWidth <= 0)
+            textWidth = text.length * 7;
+        const desired = Math.max(
+            ISLAND_COMPACT_MIN,
+            Math.ceil(textWidth) + ISLAND_COMPACT_PAD_X + 20);
         return Math.round(Math.min(ISLAND_COMPACT_MAX,
             monitor.width - 120, desired));
     }
@@ -1233,6 +1249,7 @@ export class MediaIsland {
             this._updateLyricsText();
             return;
         }
+        this._updateLyricsText();
         const state = this._lyricsState;
         const compactText = this._compactLyricText();
         const wantCompact = Boolean(
@@ -1411,8 +1428,8 @@ export class MediaIsland {
         this._stopUiTimer();
         this._cancelHover();
 
-        const targetW = this._targetIslandWidth();
         this._prepareTransition(false);
+        const targetW = this._targetIslandWidth();
         const targetH = this._preferredHeight(this._compactBox);
         this._expandedRow.ease({
             opacity: 0,
@@ -2041,7 +2058,8 @@ export class MediaIsland {
             totals[tab.label] = (totals[tab.label] ?? 0) + 1;
         const seen = {};
 
-        const mediaWidth = this._mediaCol?.width || (ISLAND_WIDTH - 32);
+        const mediaWidth = this._mediaCol?.width ||
+            (ISLAND_WIDTH - ISLAND_EXPANDED_PAD_X);
         const available = Math.max(120, mediaWidth);
         const spacing = 6;
         let row = makeBox(false, null, {x_expand: true});
