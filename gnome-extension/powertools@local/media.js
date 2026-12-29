@@ -686,6 +686,7 @@ export class MediaIsland {
         // Panel lirik di kanan pemutar: teks di atas, footer EQ + sumber di bawah.
         this._lyricsPanel = makeBox(true, 'pt-media-lyrics', {
             visible: false,
+            x_expand: true,
             y_expand: true,
             y_align: Clutter.ActorAlign.FILL,
         });
@@ -1018,7 +1019,7 @@ export class MediaIsland {
         if (this._expanded) {
             if (this._lyricsPanelShouldShow()) {
                 const wide = ISLAND_EXPANDED_PAD_X + MEDIA_COL_WIDTH +
-                    16 + ISLAND_LYRICS_WIDTH + 16;
+                    16 + ISLAND_LYRICS_WIDTH;
                 return Math.round(Math.min(monitor.width - 64, wide));
             }
             return base;
