@@ -265,6 +265,9 @@ export class MediaIsland {
         this._transitioning = false;
         this._transitionGen = 0;
         this._suppressSync = false;
+        this._compactCollapsed = false;
+        this._compactResizing = false;
+        this._hoverBlockUntilLeave = false;
 
         this._hoverWatch = 0;
         this._hoverStart = 0;
@@ -413,20 +416,56 @@ export class MediaIsland {
         this._mediaCol.set_width(ISLAND_WIDTH - 32);
         this._expandedRow.add_child(this._mediaCol);
 
-        this._compactBox = makeBox(false, 'pt-media-compact', {
+        this._compactBox = makeBox(true, 'pt-media-compact', {
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
             visible: false,
         });
+        this._compactBox.layout_manager.spacing = 0;
         this._compactLyric = new St.Label({
             style_class: 'pt-media-compact-lyric',
             text: '',
             x_expand: true,
-            x_align: Clutter.ActorAlign.CENTER,
+            x_align: Clutter.ActorAlign.FILL,
         });
         this._compactLyric.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this._compactLyric.clutter_text.line_wrap = false;
+        try {
+            this._compactLyric.clutter_text.set_alignment(Pango.Alignment.CENTER);
+        } catch (e) {
+            // Versi Pango lama.
+        }
         this._compactBox.add_child(this._compactLyric);
+
+        this._compactUpButton = new St.Button({
+            style_class: 'pt-media-compact-toggle',
+            can_focus: false,
+            reactive: true,
+            track_hover: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            child: new St.Icon({
+                icon_name: 'pan-up-symbolic',
+                icon_size: 12,
+            }),
+        });
+        this._compactUpButton.connect('clicked',
+            () => this._collapseToHandle());
+        this._compactBox.add_child(this._compactUpButton);
+
+        this._compactDownButton = new St.Button({
+            style_class: 'pt-media-compact-toggle',
+            can_focus: false,
+            reactive: true,
+            track_hover: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            child: new St.Icon({
+                icon_name: 'pan-down-symbolic',
+                icon_size: 12,
+            }),
+        });
+        this._compactDownButton.connect('clicked',
+            () => this._restoreCompactLyric());
+        this._compactBox.add_child(this._compactDownButton);
         this._contentBox.add_child(this._compactBox);
 
         // Tab ada di atas: satu tab per pemutar MPRIS, ditambah tab jendela
@@ -793,7 +832,15 @@ export class MediaIsland {
         if (this.enabled)
             this._fetchLyricsState();
 
-        if (this.enabled && !this._expanded &&
+        if (this._hoverBlockUntilLeave) {
+            const [hx, hy] = global.get_pointer();
+            const stillThere = this._inHotZone(hx, hy) ||
+                (this._shown && this._pointerInIsland());
+            if (!stillThere)
+                this._hoverBlockUntilLeave = false;
+        }
+        if (this.enabled && !this._expanded && !this._compactCollapsed &&
+            !this._compactResizing && !this._hoverBlockUntilLeave &&
             !Main.sessionMode.isLocked && !Main.overview.visible) {
             const [x, y, mods] = global.get_pointer();
             const dragging = !!(mods & Clutter.ModifierType.BUTTON1_MASK);
@@ -898,6 +945,8 @@ export class MediaIsland {
             }
             return base;
         }
+        if (this._compactCollapsed)
+            return Math.round(Math.min(76, monitor.width - 120));
         const text = this._compactLyricText();
         if (!text)
             return base;
@@ -1041,6 +1090,22 @@ export class MediaIsland {
         this._animateIslandGeometry(target, null, duration);
     }
 
+    _applyCompactChildren() {
+        if (!this._compactBox)
+            return;
+        const collapsed = Boolean(this._compactCollapsed);
+        if (this._compactLyric)
+            this._compactLyric.visible = !collapsed;
+        if (this._compactUpButton)
+            this._compactUpButton.visible = !collapsed;
+        if (this._compactDownButton)
+            this._compactDownButton.visible = collapsed;
+        if (collapsed)
+            this._compactBox.add_style_class_name('pt-media-compact-handle');
+        else
+            this._compactBox.remove_style_class_name('pt-media-compact-handle');
+    }
+
     _updateLyricsText() {
         if (!this._expandedRow || this._destroyed)
             return;
@@ -1067,6 +1132,7 @@ export class MediaIsland {
         const panelVisible = this._lyricsPanelShouldShow();
         const expanded = Boolean(this._shown && this._expanded);
         const compactText = this._compactLyricText();
+        this._applyCompactChildren();
         this._expandedRow.visible = expanded;
         this._lyricsPanel.visible = Boolean(expanded && panelVisible);
         this._compactBox.visible = Boolean(
@@ -1084,6 +1150,7 @@ export class MediaIsland {
         this._compactBox.remove_all_transitions();
         this._expandedRow.visible = true;
         this._compactBox.visible = true;
+        this._applyCompactChildren();
         this._lyricsPanel.visible = this._lyricsPanelShouldShow();
         this._expandedRow.opacity = toExpanded ? 0 : 255;
         this._compactBox.opacity = toExpanded ? 255 : 0;
@@ -1099,6 +1166,7 @@ export class MediaIsland {
         this._compactBox.opacity = 255;
         this._expandedRow.visible = Boolean(toExpanded);
         this._compactBox.visible = !toExpanded;
+        this._applyCompactChildren();
         try {
             this._island.set_height(-1);
         } catch (e) {
@@ -1144,6 +1212,7 @@ export class MediaIsland {
         this._island.remove_all_transitions();
         this._island.visible = true;
         this._island.opacity = 255;
+        this._applyCompactChildren();
         this._updateLyricsUi();
         this._positionWithWidth(this._targetIslandWidth());
         this._queueShapeRepaint();
@@ -1160,7 +1229,7 @@ export class MediaIsland {
     _syncLayout(animate = true) {
         if (!this._island)
             return;
-        if (this._transitioning) {
+        if (this._transitioning || this._compactResizing) {
             this._updateLyricsText();
             return;
         }
@@ -1193,6 +1262,55 @@ export class MediaIsland {
         }
         if (this._shapeArea)
             this._shapeArea.queue_repaint();
+    }
+
+    _finishCompactResize() {
+        this._compactResizing = false;
+        if (this._destroyed || !this._island)
+            return;
+        this._applyCompactChildren();
+        this._updateLyricsUi();
+        this._positionWithWidth(this._targetIslandWidth());
+        this._queueShapeRepaint();
+    }
+
+    _collapseToHandle() {
+        if (!this._shown || this._expanded || this._compactCollapsed ||
+            this._compactResizing || !this._compactLyricText()) {
+            return;
+        }
+        this._compactCollapsed = true;
+        this._compactResizing = true;
+        this._autoHideAt = 0;
+        this._leftAt = 0;
+        this._applyCompactChildren();
+        const targetW = this._targetIslandWidth();
+        const targetH = this._preferredHeight(this._compactBox);
+        this._animateIslandGeometry(targetW, targetH, 320, {
+            overshoot: true,
+            onDone: () => this._finishCompactResize(),
+        });
+        console.log('[powertools-media] compact chevron');
+    }
+
+    _restoreCompactLyric() {
+        if (!this._compactCollapsed || this._compactResizing ||
+            this._expanded) {
+            return;
+        }
+        this._compactCollapsed = false;
+        this._compactResizing = true;
+        this._hoverBlockUntilLeave = true;
+        this._autoHideAt = 0;
+        this._leftAt = 0;
+        this._applyCompactChildren();
+        const targetW = this._targetIslandWidth();
+        const targetH = this._preferredHeight(this._compactBox);
+        this._animateIslandGeometry(targetW, targetH, 340, {
+            overshoot: true,
+            onDone: () => this._finishCompactResize(),
+        });
+        console.log('[powertools-media] lirik satu baris');
     }
 
     _show(reason) {

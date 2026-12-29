@@ -24,7 +24,11 @@
 }
 
 .pt-media-compact {
-    padding: 8px 20px;
+    padding: 5px 18px 3px 18px;
+}
+
+.pt-media-compact-handle {
+    padding: 4px 12px 4px 12px;
 }
 
 .pt-media-compact-lyric {
@@ -32,6 +36,26 @@
     font-weight: 600;
     color: #ffffff;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+.pt-media-compact-toggle {
+    min-height: 14px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 99px;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    color: rgba(255, 255, 255, 0.55);
+}
+
+.pt-media-compact-toggle:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+.pt-media-compact-toggle:active {
+    background-color: rgba(255, 255, 255, 0.24);
 }
 
 .pt-media-lyrics {
