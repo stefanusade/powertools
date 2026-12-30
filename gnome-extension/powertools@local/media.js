@@ -2399,6 +2399,11 @@ export class MediaIsland {
 
         const tab = resolveTab(tabs, this._selectedKey);
         if (!tab) {
+            // Browser sering mengosongkan Metadata sesaat saat Next/Prev.
+            // Selama transisi lagu, jangan sembunyikan island; pertahankan
+            // tampilan lama sampai metadata lagu baru datang.
+            if (this._shown && this._trackHoldUntil > nowMs())
+                return;
             this._activeTab = null;
             this._active = null;
             if (this._shown)
