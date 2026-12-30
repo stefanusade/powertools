@@ -53,6 +53,8 @@ const POSITION_POLL_MS = 500;
 //: ketahuan lewat pemeriksaan berkala.
 const WINDOW_SCAN_MS = 2000;
 const HIDE_GRACE_MS = 700;
+const EQ_FRAME_MS = 16;
+const EQ_FETCH_MS = 45;
 const MAX_ART_BYTES = 6 * 1024 * 1024;
 const ART_MAX_AGE_DAYS = 30;
 
@@ -280,6 +282,9 @@ export class MediaIsland {
         this._timeCountdown = false;
         this._eqTimer = 0;
         this._eqBands = null;
+        this._eqDisplayBands = new Array(8).fill(0);
+        this._eqLastFrame = 0;
+        this._eqLastFetch = 0;
         this._eqRequestPending = false;
         this._btDevices = [];
         this._btSignature = '';
@@ -1387,13 +1392,17 @@ export class MediaIsland {
             this._lyricsPanel?.visible && this._eqArea);
         if (should && !this._eqTimer) {
             this._eqTimer = GLib.timeout_add(
-                GLib.PRIORITY_DEFAULT, 60, () => this._eqTick());
+                GLib.PRIORITY_DEFAULT, EQ_FRAME_MS, () => this._eqTick());
         } else if (!should && this._eqTimer) {
             GLib.source_remove(this._eqTimer);
             this._eqTimer = 0;
         }
-        if (!should)
+        if (!should) {
             this._eqBands = null;
+            this._eqDisplayBands.fill(0);
+            this._eqLastFrame = 0;
+            this._eqLastFetch = 0;
+        }
     }
 
     _fetchEqBands() {
@@ -1436,17 +1445,47 @@ export class MediaIsland {
         }
     }
 
+    _stepEqDisplay(now) {
+        const dt = this._eqLastFrame
+            ? clamp((now - this._eqLastFrame) / 16.6667, 0, 4)
+            : 1;
+        this._eqLastFrame = now;
+        const target = Array.isArray(this._eqBands) &&
+            this._eqBands.length === 8 ? this._eqBands : null;
+        const playing = Boolean(this._active?.isPlaying());
+        for (let index = 0; index < 8; index++) {
+            const current = this._eqDisplayBands[index] || 0;
+            if (target && playing) {
+                const wanted = clamp(target[index], 0, 1);
+                // Serang cepat agar tidak terasa telat, lepas lebih lembut
+                // supaya gerakan bar tidak kaku/kaget.
+                const speed = wanted > current ? 0.42 : 0.14;
+                const alpha = 1 - Math.pow(1 - speed, dt);
+                this._eqDisplayBands[index] =
+                    current + (wanted - current) * alpha;
+            } else {
+                const alpha = 1 - Math.pow(0.78, dt);
+                this._eqDisplayBands[index] = current * (1 - alpha);
+            }
+        }
+    }
+
     _eqTick() {
         this._eqTimer = 0;
         if (this._destroyed || !this._shown || !this._expanded ||
             !this._lyricsPanel?.visible) {
             return GLib.SOURCE_REMOVE;
         }
-        this._fetchEqBands();
+        const now = nowMs();
+        if (!this._eqLastFetch || now - this._eqLastFetch >= EQ_FETCH_MS) {
+            this._eqLastFetch = now;
+            this._fetchEqBands();
+        }
+        this._stepEqDisplay(now);
         if (this._eqArea)
             this._eqArea.queue_repaint();
         this._eqTimer = GLib.timeout_add(
-            GLib.PRIORITY_DEFAULT, 60, () => this._eqTick());
+            GLib.PRIORITY_DEFAULT, EQ_FRAME_MS, () => this._eqTick());
         return GLib.SOURCE_REMOVE;
     }
 
@@ -1466,11 +1505,9 @@ export class MediaIsland {
         for (let index = 0; index < bars; index++) {
             let level = 0.16;
             if (live) {
-                // Spektrum nyata dari monitor keluaran; saat dijeda bar
-                // ditahan rendah supaya tidak terlihat seolah berbunyi.
-                level = playing
-                    ? 0.06 + 0.94 * clamp(this._eqBands[index], 0, 1)
-                    : 0.16;
+                // Level hasil interpolasi halus 60fps dari spektrum nyata.
+                level = 0.06 +
+                    0.94 * clamp(this._eqDisplayBands[index] || 0, 0, 1);
             } else if (playing) {
                 // Cadangan kalau penangkap audio tidak tersedia.
                 const wave = Math.sin(t * (2.4 + index * 0.55) + index * 1.4);

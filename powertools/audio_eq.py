@@ -18,7 +18,7 @@ import threading
 import time
 
 SAMPLE_RATE = 8000
-FFT_SIZE = 1024
+FFT_SIZE = 512
 HOP_SIZE = FFT_SIZE // 2
 FRAME_BYTES = FFT_SIZE * 2
 HOP_BYTES = HOP_SIZE * 2
@@ -111,7 +111,7 @@ def spectrum_frame(
     )
     if rms < 20.0:
         for index in range(BAND_COUNT):
-            smooth[index] *= 0.84
+            smooth[index] *= 0.92
             peaks[index] = None
         return list(smooth)
 
@@ -137,7 +137,7 @@ def spectrum_frame(
     if reference is None:
         reference = loudest
     else:
-        reference = max(loudest, reference - 0.025)
+        reference = max(loudest, reference - 0.0125)
     for index in range(BAND_COUNT):
         peaks[index] = reference
 
@@ -146,7 +146,7 @@ def spectrum_frame(
     levels = []
     for index, db in enumerate(dbs):
         level = max(0.0, min(1.0, (db - floor) / span))
-        smooth[index] = smooth[index] * 0.55 + level * 0.45
+        smooth[index] = smooth[index] * 0.35 + level * 0.65
         levels.append(smooth[index])
     return levels
 
