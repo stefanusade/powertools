@@ -280,6 +280,8 @@ export class MediaIsland {
         this._pinned = false;
         this._lyricSignature = '';
         this._timeCountdown = false;
+        this._trackDirection = 0;
+        this._trackHoldUntil = 0;
         this._eqTimer = 0;
         this._eqBands = null;
         this._eqDisplayBands = new Array(8).fill(0);
@@ -1818,6 +1820,7 @@ export class MediaIsland {
         this._compactBox.remove_all_transitions();
         this._expandedRow.opacity = 255;
         this._compactBox.opacity = 255;
+        this._resetTrackSwapStyles();
         this._expandedRow.visible = Boolean(toExpanded);
         this._compactBox.visible = !toExpanded;
         this._applyCompactChildren();
@@ -2120,6 +2123,8 @@ export class MediaIsland {
         this._expanded = false;
         this._autoHideAt = 0;
         this._leftAt = 0;
+        this._trackHoldUntil = 0;
+        this._trackDirection = 0;
         this._dragging = false;
         this._transitionGen += 1;
         this._transitioning = false;
@@ -2141,6 +2146,7 @@ export class MediaIsland {
             this._compactBox.remove_all_transitions();
         this._expandedRow.opacity = 255;
         this._compactBox.opacity = 255;
+        this._resetTrackSwapStyles();
         try {
             this._island.set_height(-1);
         } catch (e) {
@@ -2203,9 +2209,17 @@ export class MediaIsland {
         if (!this._shown || !this._expanded)
             return GLib.SOURCE_REMOVE;
 
+        if (this._trackHoldUntil && now >= this._trackHoldUntil) {
+            this._trackHoldUntil = 0;
+            this._trackDirection = 0;
+        }
         if (this._pinned) {
             this._leftAt = 0;
             this._autoHideAt = 0;
+        } else if (this._trackHoldUntil > now) {
+            // Jangan sembunyikan/ciutkan island selama transisi lagu
+            // (mis. setelah tombol next/prev ditekan).
+            this._leftAt = 0;
         } else {
             const [x, y] = global.get_pointer();
             const keep = this._dragging || this._pointerInIsland() ||
@@ -3075,13 +3089,22 @@ export class MediaIsland {
             player.trackKey = key;
 
             if (trackChanged) {
+                const direction = this._trackDirection;
+                const animateSwap = this._shown && this._active === player;
                 player.lastChangeAt = nowMs();
                 player.positionUs = 0;
                 player.positionAt = GLib.get_monotonic_time();
                 player.positionToken++;
+                this._trackDirection = 0;
+                if (animateSwap) {
+                    this._trackHoldUntil = Math.max(
+                        this._trackHoldUntil, nowMs() + 1600);
+                }
                 this._refresh();
                 if (metadata?.title)
                     this._show('change');
+                if (animateSwap)
+                    this._animateTrackSwap(direction);
             } else {
                 this._refresh();
             }
@@ -3135,10 +3158,85 @@ export class MediaIsland {
         });
     }
 
+    _resetTrackSwapStyles() {
+        for (const widget of [this._cover, this._title, this._artist]) {
+            if (!widget)
+                continue;
+            widget.remove_all_transitions();
+            widget.opacity = 255;
+            try {
+                widget.set_translation(0, 0, 0);
+            } catch (e) {
+                // Abaikan.
+            }
+        }
+        if (this._cover) {
+            try {
+                this._cover.set_scale(1, 1);
+            } catch (e) {
+                // Abaikan.
+            }
+        }
+    }
+
+    _animateTrackSwap(direction = 0) {
+        if (this._destroyed || !this._shown || !this._expanded ||
+            this._transitioning)
+            return;
+        this._resetTrackSwapStyles();
+        const dx = direction ? direction * 20 : 0;
+        const dy = direction ? 0 : 8;
+        const mode = Clutter.AnimationMode.EASE_OUT_CUBIC;
+
+        if (this._cover) {
+            try {
+                this._cover.set_pivot_point(0.5, 0.5);
+            } catch (e) {
+                // Abaikan.
+            }
+            this._cover.opacity = 0;
+            this._cover.set_translation(dx * 0.7, dy, 0);
+            this._cover.set_scale(0.9, 0.9);
+            this._cover.ease({
+                opacity: 255,
+                translation_x: 0,
+                translation_y: 0,
+                scale_x: 1,
+                scale_y: 1,
+                duration: 360,
+                mode,
+            });
+        }
+        if (this._title) {
+            this._title.opacity = 0;
+            this._title.set_translation(dx, dy, 0);
+            this._title.ease({
+                opacity: 255,
+                translation_x: 0,
+                translation_y: 0,
+                duration: 330,
+                mode,
+            });
+        }
+        if (this._artist) {
+            this._artist.opacity = 0;
+            this._artist.set_translation(dx * 0.8, dy, 0);
+            this._artist.ease({
+                opacity: 255,
+                translation_x: 0,
+                translation_y: 0,
+                duration: 380,
+                mode,
+            });
+        }
+    }
+
     _previous() {
         const player = this._active;
         if (!player || !player.canGoPrevious())
             return;
+        this._trackDirection = -1;
+        this._trackHoldUntil = nowMs() + 3500;
         this._call(player, 'Previous', null);
     }
 
@@ -3146,6 +3244,8 @@ export class MediaIsland {
         const player = this._active;
         if (!player || !player.canGoNext())
             return;
+        this._trackDirection = 1;
+        this._trackHoldUntil = nowMs() + 3500;
         this._call(player, 'Next', null);
     }
 
