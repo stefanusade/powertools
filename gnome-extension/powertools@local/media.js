@@ -1161,9 +1161,9 @@ export class MediaIsland {
         const panelHeight = Main.panel?.height ?? 0;
         const panelAtTop = this._panelAtTop();
         const x = monitor.x + Math.round((monitor.width - clamped) / 2);
-        const y = panelAtTop
-            ? monitor.y + panelHeight + ISLAND_MARGIN_TOP
-            : monitor.y + ISLAND_MARGIN_TOP;
+        // Dynamic island selalu menempel di tepi paling atas layar, termasuk
+        // saat panel Zorin/GNOME berada di atas (island tampil di atas panel).
+        const y = monitor.y + ISLAND_MARGIN_TOP;
         this._island.set_position(x, y);
         this._applyCompactTuck(false);
         if (this._shapeArea)
