@@ -55,6 +55,9 @@ const WINDOW_SCAN_MS = 2000;
 const HIDE_GRACE_MS = 700;
 const EQ_FRAME_MS = 16;
 const EQ_FETCH_MS = 45;
+const TRACK_SWAP_DELAY_MS = 400;
+const TRACK_PENDING_TIMEOUT_MS = 6500;
+const TRACK_LOADING_TICK_MS = 220;
 const MAX_ART_BYTES = 6 * 1024 * 1024;
 const ART_MAX_AGE_DAYS = 30;
 
@@ -280,8 +283,11 @@ export class MediaIsland {
         this._pinned = false;
         this._lyricSignature = '';
         this._timeCountdown = false;
-        this._trackDirection = 0;
         this._trackHoldUntil = 0;
+        this._trackPending = null;
+        this._trackDelayTimer = 0;
+        this._trackLoadingTimer = 0;
+        this._trackLoadingPhase = 0;
         this._eqTimer = 0;
         this._eqBands = null;
         this._eqDisplayBands = new Array(8).fill(0);
@@ -2124,7 +2130,7 @@ export class MediaIsland {
         this._autoHideAt = 0;
         this._leftAt = 0;
         this._trackHoldUntil = 0;
-        this._trackDirection = 0;
+        this._cancelTrackPending(true);
         this._dragging = false;
         this._transitionGen += 1;
         this._transitioning = false;
@@ -2209,10 +2215,8 @@ export class MediaIsland {
         if (!this._shown || !this._expanded)
             return GLib.SOURCE_REMOVE;
 
-        if (this._trackHoldUntil && now >= this._trackHoldUntil) {
+        if (this._trackHoldUntil && now >= this._trackHoldUntil)
             this._trackHoldUntil = 0;
-            this._trackDirection = 0;
-        }
         if (this._pinned) {
             this._leftAt = 0;
             this._autoHideAt = 0;
@@ -2420,6 +2424,10 @@ export class MediaIsland {
             this._fetchDiscordState();
             this._fetchLyricsState();
         }
+        // Selama transisi lagu tertunda/loading, jangan render judul lama
+        // sebagai lagu baru. Tampilan lama dipertahankan sampai metadata siap.
+        if (this._trackPending)
+            return;
         if (force || (this._shown && changed))
             this._render(tabs, tab);
         if (this._shown && !this._suppressSync)
@@ -3093,14 +3101,22 @@ export class MediaIsland {
             const trackChanged = key && key !== player.trackKey;
             player.trackKey = key;
 
-            if (trackChanged) {
-                const direction = this._trackDirection;
+            if (this._trackPending) {
+                // Transisi next/prev sedang menunggu metadata lengkap.
+                if (trackChanged) {
+                    player.lastChangeAt = nowMs();
+                    player.positionUs = 0;
+                    player.positionAt = GLib.get_monotonic_time();
+                    player.positionToken++;
+                }
+                this._refresh();
+                this._checkTrackPending();
+            } else if (trackChanged) {
                 const animateSwap = this._shown && this._active === player;
                 player.lastChangeAt = nowMs();
                 player.positionUs = 0;
                 player.positionAt = GLib.get_monotonic_time();
                 player.positionToken++;
-                this._trackDirection = 0;
                 if (animateSwap) {
                     this._trackHoldUntil = Math.max(
                         this._trackHoldUntil, nowMs() + 1600);
@@ -3109,7 +3125,7 @@ export class MediaIsland {
                 if (metadata?.title)
                     this._show('change');
                 if (animateSwap)
-                    this._animateTrackSwap(direction);
+                    this._animateTrackSwap(0);
             } else {
                 this._refresh();
             }
@@ -3127,7 +3143,7 @@ export class MediaIsland {
             player.positionAt = nowUs;
             player.positionToken++;
             player.lastStatus = status;
-            if (status === 'Playing' && !wasPlaying) {
+            if (status === 'Playing' && !wasPlaying && !this._trackPending) {
                 player.lastChangeAt = nowMs();
                 this._refresh();
                 this._show('change');
@@ -3236,22 +3252,193 @@ export class MediaIsland {
         }
     }
 
+    _isYouTubeMusicTab() {
+        const label =
+            `${this._activeTab?.label || ''} ${this._active?.identity || ''}`
+                .toLowerCase();
+        return label.includes('youtube music') ||
+            label.includes('music.youtube');
+    }
+
+    _clearTrackTimers() {
+        if (this._trackDelayTimer) {
+            GLib.source_remove(this._trackDelayTimer);
+            this._trackDelayTimer = 0;
+        }
+        if (this._trackLoadingTimer) {
+            GLib.source_remove(this._trackLoadingTimer);
+            this._trackLoadingTimer = 0;
+        }
+    }
+
+    _startTrackLoading() {
+        const pending = this._trackPending;
+        if (!pending || pending.loadingShown)
+            return;
+        pending.loadingShown = true;
+        this._trackLoadingPhase = 0;
+        this._resetTrackSwapStyles();
+        if (this._title)
+            this._title.text = 'Memuat lagu…';
+        if (this._artist) {
+            this._artist.text = pending.isYtMusic
+                ? 'YouTube Music'
+                : 'Menunggu lagu baru…';
+        }
+        if (this._cover) {
+            try {
+                this._cover.set_pivot_point(0.5, 0.5);
+                this._cover.opacity = 150;
+                this._cover.set_scale(0.96, 0.96);
+            } catch (e) {
+                // Abaikan.
+            }
+        }
+        const tick = () => {
+            this._trackLoadingTimer = 0;
+            const current = this._trackPending;
+            if (this._destroyed || !current || !current.loadingShown)
+                return GLib.SOURCE_REMOVE;
+            if (nowMs() - current.at >= TRACK_PENDING_TIMEOUT_MS) {
+                this._cancelTrackPending(false);
+                return GLib.SOURCE_REMOVE;
+            }
+            this._trackLoadingPhase += 1;
+            const dots = '.'.repeat(1 + (this._trackLoadingPhase % 3));
+            if (this._title)
+                this._title.text = `Memuat lagu${dots}`;
+            const bright = this._trackLoadingPhase % 2 === 0;
+            if (this._cover) {
+                this._cover.opacity = bright ? 245 : 150;
+                try {
+                    this._cover.set_scale(
+                        bright ? 1 : 0.96, bright ? 1 : 0.96);
+                } catch (e) {
+                    // Abaikan.
+                }
+            }
+            if (this._title)
+                this._title.opacity = bright ? 255 : 170;
+            if (this._artist)
+                this._artist.opacity = bright ? 210 : 130;
+            this._trackLoadingTimer = GLib.timeout_add(
+                GLib.PRIORITY_DEFAULT, TRACK_LOADING_TICK_MS, tick);
+            return GLib.SOURCE_REMOVE;
+        };
+        this._trackLoadingTimer = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT, TRACK_LOADING_TICK_MS, tick);
+    }
+
+    _stopTrackLoading() {
+        if (this._trackLoadingTimer) {
+            GLib.source_remove(this._trackLoadingTimer);
+            this._trackLoadingTimer = 0;
+        }
+        if (this._trackPending)
+            this._trackPending.loadingShown = false;
+        this._trackLoadingPhase = 0;
+        this._resetTrackSwapStyles();
+    }
+
+    _cancelTrackPending(keepDisplay = false) {
+        this._clearTrackTimers();
+        if (this._trackPending) {
+            this._stopTrackLoading();
+            this._trackPending = null;
+        }
+        if (!keepDisplay && this._shown && this._expanded)
+            this._refresh(true);
+    }
+
+    _beginTrackPending(direction, player) {
+        const wasLoading = Boolean(this._trackPending?.loadingShown);
+        this._clearTrackTimers();
+        if (this._trackPending) {
+            this._stopTrackLoading();
+            this._trackPending = null;
+        }
+        this._resetTrackSwapStyles();
+        const metadata = player.metadata();
+        const now = nowMs();
+        const pending = {
+            direction,
+            prevKey: player.trackKey || trackKey(metadata),
+            prevTitle: String(metadata?.title || '').trim(),
+            prevArtist: String(metadata?.artist || '').trim(),
+            isYtMusic: this._isYouTubeMusicTab(),
+            at: now,
+            loadingShown: false,
+        };
+        this._trackPending = pending;
+        this._trackHoldUntil = now + TRACK_PENDING_TIMEOUT_MS + 1500;
+        if (wasLoading)
+            this._startTrackLoading();
+        this._trackDelayTimer = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT, TRACK_SWAP_DELAY_MS, () => {
+                this._trackDelayTimer = 0;
+                if (!this._destroyed && this._trackPending)
+                    this._checkTrackPending();
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    _checkTrackPending() {
+        const pending = this._trackPending;
+        if (!pending || this._destroyed)
+            return;
+        const now = nowMs();
+        if (now - pending.at < TRACK_SWAP_DELAY_MS)
+            return;
+        const metadata = this._active?.metadata();
+        const title = String(metadata?.title || '').trim();
+        const key = trackKey(metadata);
+        const titleChanged = Boolean(title && title !== pending.prevTitle);
+        const keyChanged = Boolean(key && key !== pending.prevKey);
+        const ready = pending.isYtMusic
+            ? titleChanged
+            : (titleChanged || keyChanged);
+        if (ready) {
+            this._completeTrackPending();
+            return;
+        }
+        if (!pending.loadingShown)
+            this._startTrackLoading();
+        else if (now - pending.at >= TRACK_PENDING_TIMEOUT_MS)
+            this._cancelTrackPending(false);
+    }
+
+    _completeTrackPending() {
+        const pending = this._trackPending;
+        if (!pending)
+            return;
+        this._clearTrackTimers();
+        this._stopTrackLoading();
+        this._trackPending = null;
+        const wasShown = this._shown;
+        this._trackHoldUntil = Math.max(
+            this._trackHoldUntil, nowMs() + 1800);
+        this._refresh(true);
+        this._show('change');
+        if (wasShown)
+            this._animateTrackSwap(pending.direction);
+    }
+
     _previous() {
         const player = this._active;
         if (!player || !player.canGoPrevious())
             return;
-        this._trackDirection = -1;
-        this._trackHoldUntil = nowMs() + 3500;
-        this._call(player, 'Previous', null);
+        this._beginTrackPending(-1, player);
+        this._call(player, 'Previous', null,
+            () => this._cancelTrackPending(false));
     }
 
     _nextTrack() {
         const player = this._active;
         if (!player || !player.canGoNext())
             return;
-        this._trackDirection = 1;
-        this._trackHoldUntil = nowMs() + 3500;
-        this._call(player, 'Next', null);
+        this._beginTrackPending(1, player);
+        this._call(player, 'Next', null,
+            () => this._cancelTrackPending(false));
     }
 
     _call(player, method, params, onError = null) {
@@ -3607,6 +3794,14 @@ export class MediaIsland {
         if (this._eqTimer) {
             GLib.source_remove(this._eqTimer);
             this._eqTimer = 0;
+        }
+        if (this._trackDelayTimer) {
+            GLib.source_remove(this._trackDelayTimer);
+            this._trackDelayTimer = 0;
+        }
+        if (this._trackLoadingTimer) {
+            GLib.source_remove(this._trackLoadingTimer);
+            this._trackLoadingTimer = 0;
         }
         if (this._widthAnimId) {
             GLib.source_remove(this._widthAnimId);
